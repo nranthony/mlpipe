@@ -776,3 +776,6 @@ Log:
     in-process, the cache-hit and lineage proof, and the adoption ADR. It distils
     numerai's ADR-0008 and supersedes work/0006's pre-release `host-repo-handoff.md`.
   - **Archived:** work/0006 moved to `work/archive/`, with its links fixed.
+- 2026-10-27 — **work/0011 archived.** Its open mlpipe items (the "one spec", the B
+  Med rows, the example re-decision, DESIGN §2/§8) are all carried by work/0014. Its
+  Priority 2 notes are numerai-repo work, kept in the archive for the human to pass on.

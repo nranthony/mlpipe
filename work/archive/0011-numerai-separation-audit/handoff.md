@@ -18,6 +18,10 @@
   was confirmed done 2026-10-27. Re-decide now; numerai uses only `mlpipe.core`.
   (3) D1-D3: DESIGN §2 (`DESIGN.md:131-135`) and §8 (`:276-283`) still carry Numerai
   specifics. Priority 2 (numerai repo) untouched.
+- **Archived 2026-10-27.** Every open Priority 1 item is carried by
+  [work/0014](../../0014-example-redecision-and-feature-selection/proposal.md) (the "one
+  spec", the B Med rows, the example re-decision, DESIGN §2/§8). Priority 2 is numerai-repo
+  work, not mlpipe's, and is left here as notes for the human to pass on.
 - Since the audit (2026-10-26): resolved, D4 (ADR-0007 split, `3d9ee29`) and the A
   stale-`live.parquet` bullet (work/0009: round-keyed `ingest_live`). Line numbers
   below are as of `3d9ee29`; the raw-data default is now `../raw_data/numerai`

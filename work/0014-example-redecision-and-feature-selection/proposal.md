@@ -6,7 +6,7 @@
 - Author: Claude
 - Related: [ADR-0009](../../docs/adr/0009-numerai-example-is-a-real-data-harness.md)
   decision 5 (the trigger); [ADR-0007](../../docs/adr/0007-serve-pipeline-and-named-inputs.md)
-  decisions 4–7; [work/0011](../0011-numerai-separation-audit/handoff.md) finding A
+  decisions 4–7; [work/0011](../archive/0011-numerai-separation-audit/handoff.md) finding A
   ("shrink the example") and the "one spec" (findings B High/Med); work/0006 step 14
   (done 2026-10-23, confirmed 2026-10-27).
 

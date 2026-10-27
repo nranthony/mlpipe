@@ -8,7 +8,7 @@
   - Task 5 differed from the plan: `demo` has no train or register step, so the
     tests moved to a new builtin, `demo-tabular`.
   - Open question 2 was answered yes: cycles 5/7 got notes, not rewrites.
-- Author: Claude, from [work/0011](../../0011-numerai-separation-audit/handoff.md)
+- Author: Claude, from [work/0011](../0011-numerai-separation-audit/handoff.md)
   findings A, B (Low), C and D6
 
 ## Summary
