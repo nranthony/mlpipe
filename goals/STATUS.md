@@ -11,8 +11,7 @@
   (rounds 1384 and 1378, bundle `1d3c948c`, not promoted) pass. ADR-0008 (step 15, Copier
   template) built 2026-10-27 (`copier.yml` + `template/`); work/0006 is complete. work/0013 (Titanic example,
   viewing surfaces, ADR-0010) built 2026-10-26; MLflow run grouping and the Kaggle
-  test.csv serve path added 2026-10-27; it archives once the human has looked at the
-  MLflow UI and the first report.
+  test.csv serve path added 2026-10-27; complete and archived 2026-10-27.
 - Release: `v0.3.0` tagged and pushed (2026-10-27). numerai pins it (`bf4a4c7` there,
   121 tests pass). A host adopting mlpipe into existing code starts from
   [docs/adopting.md](../docs/adopting.md).
@@ -779,3 +778,5 @@ Log:
 - 2026-10-27 — **work/0011 archived.** Its open mlpipe items (the "one spec", the B
   Med rows, the example re-decision, DESIGN §2/§8) are all carried by work/0014. Its
   Priority 2 notes are numerai-repo work, kept in the archive for the human to pass on.
+- 2026-10-27 — **work/0013 complete and archived.** The human reviewed the MLflow UI
+  (grouped runs, curves, params, artifacts) and the first report, and closed the item.

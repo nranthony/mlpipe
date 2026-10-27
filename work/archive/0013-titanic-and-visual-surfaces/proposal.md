@@ -1,23 +1,23 @@
 # Proposal: Titanic example and the visual surfaces (MLflow + agent reports)
 
-- Status: Accepted → [ADR-0010](../../docs/adr/0010-viewing-surfaces-curves-charts-reports.md)
+- Status: Accepted → [ADR-0010](../../../docs/adr/0010-viewing-surfaces-curves-charts-reports.md)
   (2026-10-26). Answers: (1) A+B first, then C/D, all built the same day;
   (2) test.csv serve path later; (3) reports both local and publishable.
   Built 2026-10-26 (goals/STATUS.md).
   - 2026-10-27: serve path built (answer 2): `mlpipe predict --pipeline
     titanic-example` scores `test.csv` into `PassengerId, Survived` (0/1) via
     `examples/titanic/serve.py` and a generic `PredictStep(finish=...)` hook.
-  - Open before archiving: the human looks at the MLflow UI (curves, params,
-    artifacts) and the first report.
+  - Archived 2026-10-27: the human looked at the MLflow UI (curves, params,
+    artifacts) and the first report, and marked it complete.
   - Differences from the plan:
     - the curve summary also lands in `eval_report` and as `best_iteration_*`
       metrics;
     - the report page lives in `mlpipe/report.py`, so every report shares one layout.
 - Author: Claude, from the user's ask (2026-10-26): use Titanic to see the features,
   training curves and other interfaces mlpipe should expose to a data scientist
-- Related: [ADR-0005](../../docs/adr/0005-generic-library-numerai-as-example.md)
-  (examples hold domain code), [ADR-0009](../../docs/adr/0009-numerai-example-is-a-real-data-harness.md)
-  (examples are harnesses), [ADR-0002](../../docs/adr/0002-pipeline-contract-amendments.md)
+- Related: [ADR-0005](../../../docs/adr/0005-generic-library-numerai-as-example.md)
+  (examples hold domain code), [ADR-0009](../../../docs/adr/0009-numerai-example-is-a-real-data-harness.md)
+  (examples are harnesses), [ADR-0002](../../../docs/adr/0002-pipeline-contract-amendments.md)
   (precedent for port changes)
 
 ## Summary
