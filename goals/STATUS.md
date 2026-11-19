@@ -15,6 +15,10 @@
 - Release: `v0.3.0` tagged and pushed (2026-10-27). numerai pins it (`bf4a4c7` there,
   121 tests pass). A host adopting mlpipe into existing code starts from
   [docs/adopting.md](../docs/adopting.md).
+- work/0015 (generic, agent-operated experiments, [plan](../work/0015-generic-experiments/plan.md))
+  is built on branch `work/0015-generic-experiments`: not merged, not tagged. ADRs
+  0011–0013 are Proposed, awaiting the owner's review. 326 tests pass, ruff clean
+  (2026-11-19).
 - Due next: the ADR-0009 re-decision (shrink the Numerai example; its trigger, step
   14, fired) and work/0011's "one spec" (feature selection, cvplan relocation).
 - numerai-example's next full run retrains once (~30 min): the work/0013 train
@@ -780,3 +784,50 @@ Log:
   Priority 2 notes are numerai-repo work, kept in the archive for the human to pass on.
 - 2026-10-27 — **work/0013 complete and archived.** The human reviewed the MLflow UI
   (grouped runs, curves, params, artifacts) and the first report, and closed the item.
+- 2026-11-19 — **work/0015 built: generic, agent-operated experiments** (branch
+  `work/0015-generic-experiments`, [plan](../work/0015-generic-experiments/plan.md);
+  commits `7132b47`, `a70bb1c`, `ca40bd0`, then the docs). Not merged,
+  not tagged; ADR-0011, 0012 and 0013 are Proposed for the owner's review.
+  - **Triggered by:** a five-reviewer audit the same day found one-model-per-pipeline
+    rigidity and several silent-wrong-result bugs.
+  - **What changed:**
+    - *Bound steps (ADR-0011):* `Step.bound(name, keys)` with key translation in
+      `RunContext`; instance parameters and the key map enter the signature (only when
+      non-empty); `mlpipe.compose.branch`; `Pipeline` refuses duplicate names and
+      producers.
+    - *Config-shaped, project-local pipelines:* `build_steps(config)`, the top-level
+      `pipeline:` key, the CLI's spare-step rule, `--set` applied before steps, tracker
+      and tune are built, and `--pipeline <dotted.module>` from the working directory.
+    - *Kinds and arrays (ADR-0012):* `ctx.put(..., kind=)`, `kinds` in manifests,
+      `mlpipe.kinds`, the `npy` codec.
+    - *Split identity (ADR-0013):* `rows_hash` beside `plan_hash` in the fold plan,
+      eval and score reports and the bundle; optional `id_column`; Titanic sets it.
+    - *Generic steps:* `ScoreStep`, `BlendStep`, `ClusterStep`, `ExplainStep`,
+      `EmbedStep`, the `demo-branches` pipeline; LightGBM `contributions`, torch `embed`.
+    - *Agent surface:* `describe`, `runs`, `show --run`, `compare`, `view`; the
+      `experiment` skill, and the `report` skill's multi-run route.
+    - *Audit fixes:* incremental manifest index that skips a torn line; guarded tracker
+      calls; a failed manifest on Ctrl-C; unknown or reversed `--from`/`--to` refused;
+      atomic `baselines.yaml`; naive `gc` timestamps read as UTC; NaN guards in train,
+      evaluate and predict; predict hashes the stored `backend_module`; torch refuses
+      nulls; LightGBM early stopping rejected; `mape` is minimised; `n_folds >= 2` and
+      empty folds refused.
+  - **Measured:** 326 tests pass, ruff clean. The orchestration modules (context,
+    manifest, pipeline, signature, store) are 878 lines (148, 142, 282, 195, 111), up
+    from 757, past the ~600 soft signal. The growth is key translation, kinds, the
+    incremental index reader and the tracker guards, each of which closes an audit
+    finding (ADR-0004).
+  - **Promoted:** nothing; `baselines.yaml` is still absent.
+  - **Owed:** every edited step's signature moves once, so numerai-example's retrain
+    (~30 min) still stands, and the other pipelines recompute once with identical
+    bytes. Titanic takes seconds.
+  - **Known limits:**
+    - an ensemble or clustered model cannot be served (`register`/`predict` take one
+      model and one transformer);
+    - `rows_hash` does not cover which holdout rows were scored;
+    - Numerai's `cvplan` has no `id_column` yet, so its `rows_hash` is the era
+      sequence and cannot tell two row sets with the same eras apart;
+    - `mlpipe view` loads each artifact whole before sampling.
+  - **Needs the owner:** accept or amend ADR-0011 to 0013; decide whether this ships as
+    one tag with work/0014; decide where host experiment modules live (a research host
+    repo is the plan's recommendation).

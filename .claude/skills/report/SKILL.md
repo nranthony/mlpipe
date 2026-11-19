@@ -17,9 +17,37 @@ uv run --no-sync mlpipe show --pipeline <name> --json     # what the script pars
 ```
 
 Each step's latest completed manifest, with its config, metrics, meta, and each
-output's `hash`, store `path` and `format` (parquet / json / joblib / html). If the
+output's `hash`, store `path` and `format` (parquet / json / joblib / html / npy). If the
 artifacts you need are missing or stale, run the pipeline first (`mlpipe run`),
 never write to `store/` or `manifests/` yourself.
+
+### Several runs
+
+`show` without `--run` gives each step's latest manifest, which can mix runs. To read
+one specific run, or to pick among several:
+
+```bash
+uv run --no-sync mlpipe runs --pipeline <name> [--json]                 # run_id, tag, metrics, plan_hash, rows_hash
+uv run --no-sync mlpipe show --pipeline <name> --run <id-prefix|tag> --json   # that run's steps and artifacts
+```
+
+A tag matching several runs takes the newest (a note goes to stderr). Each output
+carries its hash, store `path` and `format`, as above. Cached steps carry the outputs
+of the run they reused, so a run reads whole.
+
+Before writing a script, check whether the CLI already answers it:
+
+- `mlpipe compare --pipeline <name> --runs a,b [--out page.html]`: metrics side by side,
+  the config keys that differ, and the comparability verdict.
+- `mlpipe view --pipeline <name> [--runs a,b] [--out page.html]`: every kind-tagged
+  output (predictions, curves, importance, attribution, embedding, assignments, graph
+  edges, series, matrix, metrics) drawn with the standard view, runs overlaid.
+
+Write a script only for a question those do not answer (a bespoke diagnostic, a view
+joining several artifacts). Comparing runs needs both hashes to match: `plan_hash`
+**and** `rows_hash` (`compare` prints the verdict; `runs --json` and `eval_report`/
+`score_report` carry the hashes). A missing `rows_hash` is "row identity unverified":
+do not rank.
 
 Useful outputs on tabular pipelines: `clean_table` / `clean_validation` (rows),
 `oof_preds` (row-aligned with `clean_table`/`feature_table`; carries the plan's group
@@ -55,9 +83,10 @@ Run it: `uv run --no-sync python reports/<pipeline>/<file>.py`.
 
 Rules:
 
-- `sources` names every artifact read, by full hash, and the fold-plan hash when
-  model results appear. Comparing two runs with different plan hashes is invalid:
-  say so on the page instead of ranking them (AGENTS.md).
+- `sources` names every artifact read, by full hash, and the fold-plan hash and rows
+  hash when model results appear. Comparing two runs whose `plan_hash` or `rows_hash`
+  differs (or whose `rows_hash` is missing) is invalid: say so on the page instead of
+  ranking them (AGENTS.md).
 - Notes state what the chart shows. **Check every claim against the numbers after
   rendering** (read the tables back from the HTML or print them) before writing it.
 - Chart colours: plotly defaults or mid-tone hex values that read on light and dark;
