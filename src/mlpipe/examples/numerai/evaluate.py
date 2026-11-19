@@ -27,6 +27,7 @@ from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.examples.numerai.eval_metrics import feature_exposure, summarize
 from mlpipe.steps.cvplan import era_order
+from mlpipe.steps.guards import check_predictions
 
 RANK_PEARSON = "mlpipe.examples.numerai.eval_metrics:era_scores"
 
@@ -102,9 +103,9 @@ class EvaluateStep(Step):
         skip = int(plan.meta.get("purge_eras", 0))
         val_eras = era_order(validation["era"].unique().to_list())
         validation = validation.filter(pl.col("era").is_in(val_eras[skip:]))
-        val_preds = pl.Series(
-            "prediction", ctx.get("model")["full"].predict(validation.select(feature_cols))
-        )
+        raw_preds = ctx.get("model")["full"].predict(validation.select(feature_cols))
+        check_predictions(raw_preds, "evaluate holdout (full model)")
+        val_preds = pl.Series("prediction", raw_preds)
         val_scores = era_scores(
             validation.select("era", cfg.target).with_columns(val_preds), target=cfg.target
         )
@@ -120,6 +121,7 @@ class EvaluateStep(Step):
         report = {
             "metrics": summary,
             "plan_hash": plan.plan_hash,
+            "rows_hash": plan.meta.get("rows_hash"),  # .get: plans pickled before it
             "target": cfg.target,
             "scorer": cfg.scorer,
             "val_skipped_eras": val_eras[:skip],
@@ -140,5 +142,6 @@ class EvaluateStep(Step):
             ),
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
+        ctx.log_meta("rows_hash", report["rows_hash"])
         ctx.log_meta("scorer", cfg.scorer)
         return StepResult(outputs=outs)

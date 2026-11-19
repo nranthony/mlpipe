@@ -4,12 +4,25 @@ plus the NoopTracker satisfying the Tracker port until MLflow arrives (cycle 7).
 
 from __future__ import annotations
 
+import dataclasses
+import warnings
 from typing import Any
 
 import polars as pl
 
 from mlpipe.core import interfaces
 from mlpipe.core.interfaces import Artifact
+
+
+def call_tracker(tracker: Any, method: str, *args: Any, **kwargs: Any) -> Any:
+    """The tracker is a view (losing it loses no provenance), so its failure must
+    never abort a run or cost the manifest: warn and carry on."""
+    try:
+        return getattr(tracker, method)(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 — any tracker fault, by design
+        warnings.warn(f"tracker {method} failed, run continues: {type(exc).__name__}: {exc}",
+                      stacklevel=2)
+        return None
 
 
 class NoopTracker:
@@ -53,10 +66,14 @@ class RunContext(interfaces.RunContext):
         self.manifest_log: Any = None  # set by Pipeline; enables previous()
         self.reset_step()
 
-    def reset_step(self, declared: list[str] | None = None) -> None:
-        self._declared = set(declared or ())  # the running step's `inputs`
-        self.step_inputs: dict[str, str] = {}
-        self.step_outputs: dict[str, Artifact] = {}
+    def reset_step(self, declared: list[str] | None = None,
+                   key_map: dict[str, str] | None = None) -> None:
+        # Steps speak their own logical keys; the registry and manifests hold the
+        # actual ones, so one step class can run twice in a pipeline (ADR-0011).
+        self._keys = dict(key_map or {})
+        self._declared = set(declared or ())  # the running step's `inputs`, logical
+        self.step_inputs: dict[str, str] = {}  # by actual key
+        self.step_outputs: dict[str, Artifact] = {}  # by actual key
         self.step_metrics: dict[str, float] = {}
         self.step_meta: dict[str, Any] = {}
 
@@ -67,19 +84,22 @@ class RunContext(interfaces.RunContext):
     def register(self, artifact: Artifact) -> None:
         self.registry[artifact.key] = artifact
 
+    def actual(self, key: str) -> str:
+        return self._keys.get(key, key)
+
     def input_hashes(self, keys: list[str]) -> dict[str, str]:
-        missing = [k for k in keys if k not in self.registry]
+        missing = [self.actual(k) for k in keys if self.actual(k) not in self.registry]
         if missing:
             raise KeyError(f"inputs not available: {missing}")
-        return {k: self.registry[k].content_hash for k in keys}
+        return {k: self.registry[self.actual(k)].content_hash for k in keys}
 
     def _input(self, key: str) -> Artifact:
         """Only declared inputs enter the signature, so only they may be read:
         anything else would make a stale cache hit look valid."""
         if key not in self._declared:
             raise KeyError(f"undeclared input {key!r}: list it in the step's `inputs`")
-        artifact = self.registry[key]
-        self.step_inputs[key] = artifact.content_hash
+        artifact = self.registry[self.actual(key)]
+        self.step_inputs[artifact.key] = artifact.content_hash
         return artifact
 
     def get(self, key: str) -> Any:
@@ -90,17 +110,19 @@ class RunContext(interfaces.RunContext):
         materialize multi-GB tables (e.g. validation scans)."""
         return pl.scan_parquet(self._input(key).path)
 
-    def put(self, obj: Any, key: str, *, ext: str = "parquet") -> Artifact:
-        artifact = self._store.save(obj, key, ext=ext)
-        self.step_outputs[key] = artifact
-        self.register(artifact)
-        return artifact
+    def put(self, obj: Any, key: str, *, ext: str = "parquet", kind: str | None = None) -> Artifact:
+        artifact = self._store.save(obj, self.actual(key), ext=ext)
+        if kind:
+            artifact = dataclasses.replace(artifact, meta={**artifact.meta, "kind": kind})
+        return self._output(artifact)
 
     def put_alias(self, key: str, source_key: str) -> Artifact:
-        """Pass-through output: new key, same content hash, no new bytes."""
+        """Pass-through output: new key, same content hash and kind, no new bytes."""
         src = self._input(source_key)
-        artifact = Artifact(key=key, content_hash=src.content_hash, path=src.path, meta=src.meta)
-        self.step_outputs[key] = artifact
+        return self._output(dataclasses.replace(src, key=self.actual(key)))
+
+    def _output(self, artifact: Artifact) -> Artifact:
+        self.step_outputs[artifact.key] = artifact
         self.register(artifact)
         return artifact
 
@@ -116,11 +138,11 @@ class RunContext(interfaces.RunContext):
 
     def log_metric(self, name: str, value: float) -> None:
         self.step_metrics[name] = float(value)
-        self._tracker.log_metrics({name: float(value)})
+        call_tracker(self._tracker, "log_metrics", {name: float(value)})
 
     def log_curve(self, name: str, values: list[float]) -> None:
         if hasattr(self._tracker, "log_curve"):
-            self._tracker.log_curve(name, [float(v) for v in values])
+            call_tracker(self._tracker, "log_curve", name, [float(v) for v in values])
         else:  # a host tracker predating ADR-0010
             for i, v in enumerate(values):
-                self._tracker.log_metrics({name: float(v)}, step=i)
+                call_tracker(self._tracker, "log_metrics", {name: float(v)}, step=i)

@@ -18,6 +18,7 @@ import polars as pl
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.steps import charts
+from mlpipe.steps.guards import check_predictions
 from mlpipe.steps.tabular_metrics import TASKS
 
 
@@ -105,6 +106,7 @@ class TabularEvalStep(Step):
         validation = ctx.get("feature_validation").filter(pl.col(cfg.target).is_not_null())
         feats = [c for c in validation.columns if c.startswith("feature_")]
         val_pred = ctx.get("model")["full"].predict(validation.select(feats))
+        check_predictions(val_pred, "evaluate holdout (full model)")
         holdout = score(validation[cfg.target].to_numpy(), val_pred)
         summary |= {f"val_{k}": v for k, v in holdout.items()}
 
@@ -117,11 +119,13 @@ class TabularEvalStep(Step):
         report = {
             "metrics": summary,
             "plan_hash": plan.plan_hash,
+            "rows_hash": plan.meta.get("rows_hash"),  # .get: plans pickled before it
             "target": cfg.target,
             "task": cfg.task,
             "curves": curves,
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
+        ctx.log_meta("rows_hash", report["rows_hash"])
 
         scored = {
             "oof": _resolved(oof[cfg.target].to_numpy(), oof["prediction"].to_numpy()),

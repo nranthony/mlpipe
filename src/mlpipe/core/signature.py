@@ -2,7 +2,8 @@
 
 signature = hash(step name, code hash over the step's source file *closure*,
 canonical JSON of the step's resolved config subtree, sorted input hashes,
-CORE_SIGNATURE_VERSION).
+CORE_SIGNATURE_VERSION, and — only when non-empty — the step's constructor
+parameters and its key map (ADR-0011)).
 
 The closure is the step's own module plus every first-party module it can reach
 by import, plus any module it resolves lazily and declares via `code_deps`
@@ -36,8 +37,31 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _json_default(obj: Any) -> Any:
+    # A set's iteration order varies with string hash seeds, so str(set) would
+    # give one config a different hash per process.
+    if isinstance(obj, (set, frozenset)):
+        return sorted(obj, key=canonical_json)
+    return str(obj)
+
+
 def canonical_json(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str)
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=_json_default)
+
+
+def _param(value: Any, where: str) -> Any:
+    """A step parameter as JSON. Whatever cannot be rendered faithfully raises:
+    a param silently left out of the hash would be a stale cache hit."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_param(v, where) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _param(v, where) for k, v in value.items()}
+    if inspect.isfunction(value) and "<" not in value.__qualname__:  # no lambda, no closure
+        return f"{value.__module__}:{value.__qualname__}"
+    raise TypeError(f"step parameter {where} = {value!r} cannot enter the signature: "
+                    "use scalars, lists, dicts or module-level functions")
 
 
 def config_subtree(config: Any, step_name: str) -> dict[str, Any]:
@@ -132,7 +156,10 @@ def code_modules(step: Any, config: Any = None) -> dict[str, Path]:
     _closure(found, list(_imports(found[own], own, prefixes)), prefixes)
     # A lazily resolved dep (a host's model backend) is closed over with its OWN
     # package as first-party, so the host helpers it imports are hashed too.
-    for dep in step.code_deps(config_subtree(config, step.name)):
+    # A function passed to the constructor is behaviour too: its name is in the
+    # params, and its module's source is hashed here so an edit to its body counts.
+    hooks = [v.__module__ for v in step.params().values() if inspect.isfunction(v)]
+    for dep in (*step.code_deps(config_subtree(config, step.name)), *hooks):
         _closure(found, [dep], (*_first_party(dep), *roots))
     return found
 
@@ -157,6 +184,12 @@ def step_signature(step: Any, input_hashes: dict[str, str], config: Any) -> str:
         "step": step.name,
         "code": code_hash(step, config),
         "config": config_subtree(config, step.name),
-        "inputs": {k: input_hashes[k] for k in sorted(input_hashes)},
+        "inputs": {k: input_hashes[k] for k in sorted(input_hashes)},  # logical keys
     }
+    # Only when present, so a step with no instance state keeps its signature.
+    params = {k: _param(v, f"{step.name}.{k}") for k, v in step.params().items()}
+    if params:
+        payload["params"] = params
+    if step.key_map:
+        payload["bind"] = dict(step.key_map)
     return sha256_bytes(canonical_json(payload).encode())

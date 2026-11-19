@@ -1,7 +1,8 @@
 """LocalCasStore: content-addressed artifact store (DESIGN.md §1).
 
 sha256 addressing, store/<hash[:2]>/<hash>.<ext>, atomic writes (temp + rename),
-dedup on save. Codecs: polars⇄parquet, joblib, canonical JSON. A `Path` is
+dedup on save. Codecs: polars⇄parquet, joblib, canonical JSON, html, numpy⇄npy
+(never pickled; no npz, whose zip timestamps would vary the hash). A `Path` is
 snapshotted by streaming: one pass copies and hashes it, so a multi-GB download
 never sits in memory. It is copied, not hard-linked: a link would share the
 inode with a source that may be rewritten in place, and the store is immutable.
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+import numpy as np
 import polars as pl
 
 from mlpipe.core.interfaces import Artifact
@@ -40,6 +42,8 @@ class LocalCasStore:
             buf.write(canonical_json(obj).encode())
         elif ext == "html":
             buf.write(obj.encode())
+        elif ext == "npy":  # header + raw buffer: same array, same bytes, same hash
+            np.save(buf, obj, allow_pickle=False)
         else:
             raise ValueError(f"unknown artifact ext: {ext!r}")
         return buf.getvalue()
@@ -102,4 +106,6 @@ class LocalCasStore:
             return json.loads(path.read_text())
         if ext == "html":
             return path.read_text()
+        if ext == "npy":
+            return np.load(path, allow_pickle=False)
         raise ValueError(f"unknown artifact ext: {ext!r}")

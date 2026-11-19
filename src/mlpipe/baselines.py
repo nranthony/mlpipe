@@ -8,6 +8,7 @@ kept as written and pins nothing.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import yaml
@@ -34,4 +35,10 @@ def write_pin(path: Path, pipeline: str, alias: str, pin: dict) -> None:
     data = load(path)
     aliases = data.get(pipeline)
     data[pipeline] = {**(aliases if isinstance(aliases, dict) else {}), alias: pin}
-    path.write_text(yaml.safe_dump(data, sort_keys=True))
+    # temp + rename: a crash mid-write must leave the old pins, never half a file
+    tmp = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    try:
+        tmp.write_text(yaml.safe_dump(data, sort_keys=True))
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)

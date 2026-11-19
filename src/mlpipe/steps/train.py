@@ -23,6 +23,7 @@ from mlpipe.backends.registry import kinds, module_for, resolve
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.core.signature import module_code_hash
+from mlpipe.steps.guards import check_predictions
 
 
 class ModelConfig(StrictConfig):
@@ -97,7 +98,9 @@ class TrainStep(Step):
                 history += history_rows(i, backend.history())
             else:
                 backend.fit(X[tr], y[tr], cfg.model.params)
-            oof[va] = backend.predict(X[va])
+            pred = backend.predict(X[va])
+            check_predictions(pred, f"train fold {i} ({cfg.model.kind})")
+            oof[va] = pred
             fold_backends.append(backend)
             importance += importance_rows(f"fold{i}", backend)
             ctx.log_metric(f"fold{i}_corr", pearson(oof[va], y[va]))
@@ -110,10 +113,15 @@ class TrainStep(Step):
         # code into the artifact makes a predict-only edit change the model's bytes,
         # so every consumer that calls predict (evaluate, register, `mlpipe predict`)
         # re-runs instead of serving a stale cache hit.
-        code = module_code_hash(module_for(cfg.model.kind))
+        # `backend_module` is the registered module the hash covers: predict must
+        # hash the same one, and a host entry point may re-export a class defined
+        # in a submodule, so `type(model).__module__` can name a different file.
+        backend_module = module_for(cfg.model.kind)
+        code = module_code_hash(backend_module)
         outs = {
             "model": ctx.put(
-                {"full": full, "fold_models": fold_backends, "backend_code": code},
+                {"full": full, "fold_models": fold_backends, "backend_code": code,
+                 "backend_module": backend_module},
                 "model", ext="joblib",
             ),
             # the plan's group column travels with the OOF rows, if any
@@ -131,5 +139,6 @@ class TrainStep(Step):
             ),
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
+        ctx.log_meta("rows_hash", plan.meta.get("rows_hash"))  # .get: plans pickled before it
         ctx.log_meta("model", cfg.model.model_dump())
         return StepResult(outputs=outs)

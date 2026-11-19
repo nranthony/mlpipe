@@ -44,7 +44,9 @@ DEFAULT_CONFIG = {
     "clean": {"holdout_fraction": 0.2, "seed": 0},
     "profile": {"target": "Survived"},
     "features": {"transformer": {"kind": "passthrough"}},
-    "cvplan": {"n_folds": 5, "seed": 0},
+    # PassengerId names the rows (rows_hash, ADR-0013): a different clean.seed keeps
+    # the row count, so the plan hash, but moves rows between train and holdout
+    "cvplan": {"n_folds": 5, "seed": 0, "id_column": "PassengerId"},
     "train": {
         "model": {
             "kind": "lightgbm_binary",

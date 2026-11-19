@@ -50,6 +50,8 @@ class RegisterStep(Step):
             "transformer_hash": hashes["fitted_transformer"],
             "features": features,
             "plan_hash": report["plan_hash"],
+            # .get: a report written before ADR-0013 has none (row identity unverified)
+            "rows_hash": report.get("rows_hash"),
             "target": report["target"],
             "metrics": report["metrics"],
         }
@@ -58,5 +60,7 @@ class RegisterStep(Step):
         if self.recipe:
             bundle["recipe"] = ctx.get(self.recipe)
         art = ctx.put(bundle, "model_bundle", ext="json")
-        ctx.log_meta("bundle", {"name": cfg.model_name, "plan_hash": report["plan_hash"]})
+        ctx.log_meta("bundle", {"name": cfg.model_name, "plan_hash": report["plan_hash"],
+                                "rows_hash": bundle["rows_hash"]})
+        ctx.log_meta("rows_hash", bundle["rows_hash"])
         return StepResult(outputs={"model_bundle": art})

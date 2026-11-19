@@ -9,6 +9,7 @@ is imported inside functions: it ships in the `track` extra, not the base deps.
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 import numpy as np
@@ -21,7 +22,15 @@ PALETTE = ["#2a6fdb", "#e0663a", "#2e9e6a", "#9b59b6", "#c49a00", "#5a6b7d", "#d
 
 
 def higher_is_better(metric: str) -> bool:
-    return any(token in metric for token in HIGHER_IS_BETTER)
+    """Match whole `_`/`@`-separated tokens, never substrings: `mape` contains
+    `map` but is an error to minimise. A multi-token name (`average_precision`)
+    matches as a contiguous run, so `valid_average_precision@10` is maximised."""
+    tokens = re.split(r"[_@]", metric.lower())
+    for good in HIGHER_IS_BETTER:
+        want = good.split("_")
+        if any(tokens[i : i + len(want)] == want for i in range(len(tokens))):
+            return True
+    return False
 
 
 def page(title: str, sections: list[tuple[str, Any]], facts: dict[str, Any] | None = None) -> str:

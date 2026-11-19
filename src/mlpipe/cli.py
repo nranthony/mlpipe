@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import inspect
 import uuid
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import typer
 import yaml
 
 from mlpipe.core.config import PipelineConfig, validate_config
-from mlpipe.core.pipeline import Pipeline
+from mlpipe.core.pipeline import Pipeline, apply_overrides
 from mlpipe.core.store import LocalCasStore
 from mlpipe.plugins import pipeline_module
 
@@ -24,7 +25,10 @@ app = typer.Typer(add_completion=False, no_args_is_help=True)
 # real pipeline's history. The store stays shared — content addressing dedupes it.
 MANIFESTS = typer.Option(None, help="manifest log root (default: manifests/<pipeline>)")
 # No default: the CLI is domain-free and names no pipeline of its own.
-PIPELINE = typer.Option(..., help="registered pipeline (builtin or mlpipe.pipelines entry point)")
+PIPELINE = typer.Option(
+    ..., help="registered pipeline (builtin or mlpipe.pipelines entry point), or a dotted "
+              "module path importable from the working directory"
+)
 
 
 def _log_dir(pipeline: str, manifests_dir: Path | None) -> Path:
@@ -44,11 +48,15 @@ def run(
     store_dir: Path = typer.Option(Path("store"), help="artifact store root"),
     manifests_dir: Path = MANIFESTS,
 ) -> None:
-    steps, serve, cfg, top = _load(pipeline, config)
+    steps, serve, cfg, top = _load(pipeline, config, set_)
     log_dir = _log_dir(pipeline, manifests_dir)
     pipe = Pipeline(steps, LocalCasStore(store_dir), log_dir, cfg, _make_tracker(top, pipeline),
                     sibling_steps=_siblings(steps + serve, steps))
-    result = pipe.run(from_step, to_step, overrides=set_, tag=tag)
+    try:
+        pipe.span(from_step, to_step)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--from/--to") from None
+    result = pipe.run(from_step, to_step, tag=tag)
     for m in result["manifests"]:
         _echo_status(m)
 
@@ -58,14 +66,28 @@ def _echo_status(m: dict) -> None:
                f"outputs={ {k: h[:8] for k, h in m['outputs'].items()} }")
 
 
-def _load(pipeline: str, config: Path | None) -> tuple[list, list, dict, PipelineConfig]:
+def _load(
+    pipeline: str, config: Path | None = None, overrides: list[str] | None = None
+) -> tuple[list, list, dict, PipelineConfig]:
     """Training steps, serve steps, raw config, and the validated top-level keys
-    (tracker, tune, ...). Both lists share the config, so the top level is
-    validated against both lists' names."""
+    (tracker, tune, ...). Every command builds through here. `--set` is applied
+    first, so it shapes the steps (`pipeline.*`), the tracker and the tune
+    settings, not only step subtrees. Both lists share the config, so the top
+    level is validated against both lists' names."""
     module = _module(pipeline)
     cfg = yaml.safe_load(config.read_text()) if config else getattr(module, "DEFAULT_CONFIG", {})
-    steps, serve = module.build_steps(), _serve_steps(module)
+    try:
+        cfg = apply_overrides(cfg or {}, overrides)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--set") from None
+    steps, serve = _build(module.build_steps, cfg), _serve_steps(module, cfg)
     return steps, serve, cfg, validate_config(cfg, [s.name for s in steps + serve])
+
+
+def _build(fn, cfg: dict) -> list:
+    """`build_steps(config)` may shape the pipeline from config (ADR-0011);
+    a zero-argument one (every host before it) is called as before."""
+    return fn(cfg) if inspect.signature(fn).parameters else fn()
 
 
 def _siblings(every: list, ran: list) -> list[str]:
@@ -75,7 +97,7 @@ def _siblings(every: list, ran: list) -> list[str]:
     return [s.name for s in every if s.name not in own]
 
 
-def _serve_steps(module) -> list:
+def _serve_steps(module, cfg: dict) -> list:
     """`build_serve_steps()` (optional): a source step (no inputs, one output)
     first, a PredictStep last. Without it, serving is `[PredictStep()]` on --input.
     Called by run/tune for names too, so a serve module must import cheaply."""
@@ -83,7 +105,7 @@ def _serve_steps(module) -> list:
 
     if not hasattr(module, "build_serve_steps"):
         return [PredictStep()]
-    serve = module.build_serve_steps()
+    serve = _build(module.build_serve_steps, cfg)
     if not serve or serve[0].inputs or len(serve[0].outputs) != 1:
         raise typer.BadParameter(
             f"{module.__name__}.build_serve_steps(): the first step must be a source "
@@ -127,14 +149,18 @@ def tune(
     cleaner knob) recomputes honestly instead of being inert."""
     import optuna
 
-    steps, serve, cfg, top = _load(pipeline, config)
+    steps, serve, cfg, top = _load(pipeline, config, set_)
     tcfg = top.tune
     if tcfg is None:
         raise typer.BadParameter(f"pipeline {pipeline!r} config has no `tune` section")
+    # Structure is built once, before any trial: a trial's `pipeline.*` value would
+    # be recorded as tried while every trial ran the same steps.
+    if shaped := [k for k in tcfg.space if k.split(".")[0] == "pipeline"]:
+        raise typer.BadParameter(f"tune.space cannot search pipeline structure: {shaped}")
     log_dir = _log_dir(pipeline, manifests_dir)
     pipe = Pipeline(steps, LocalCasStore(store_dir), log_dir, cfg, _make_tracker(top, pipeline),
                     sibling_steps=_siblings(steps + serve, steps))
-    study =optuna.create_study(
+    study = optuna.create_study(
         study_name=tcfg.study,
         storage=tcfg.storage,
         direction=tcfg.direction,
@@ -142,7 +168,7 @@ def tune(
     )
 
     def objective(trial: optuna.Trial) -> float:
-        overrides = list(set_ or [])
+        overrides = []  # the fixed --set is already in cfg
         for key, spec in tcfg.space.items():
             if spec.type == "int":
                 value = trial.suggest_int(key, spec.low, spec.high)
@@ -294,7 +320,7 @@ def predict(
             "(ADR-0007): declare build_serve_steps() ending in PredictStep(prepare=...)",
             param_hint="--pipeline",
         )
-    steps, serve, cfg, _ = _load(pipeline, config)
+    steps, serve, cfg, _ = _load(pipeline, config, set_)
     has_source = hasattr(module, "build_serve_steps")
     if input_ is None and not has_source:
         raise typer.BadParameter(
@@ -317,7 +343,7 @@ def predict(
     pipe = Pipeline(run_steps, store, log_dir, cfg, tracker=None,
                     sibling_steps=_siblings(steps + serve, run_steps))
     try:  # before anything is written
-        pipe.resolved_config(set_)
+        pipe.resolved_config()
     except (TypeError, ValidationError) as exc:  # config errors are usage errors
         raise typer.BadParameter(str(exc), param_hint="--set/--config") from None
 
@@ -337,7 +363,7 @@ def predict(
         log.write(record)
         _echo_status(record)
 
-    result = pipe.run(overrides=set_, tag=tag, seeds=seeds)
+    result = pipe.run(tag=tag, seeds=seeds)
     for m in result["manifests"]:
         _echo_status(m)
 
@@ -391,8 +417,8 @@ def show(
 
     from mlpipe.core.manifest import ManifestLog
 
-    module = _module(pipeline)
-    order = [s.name for s in module.build_steps() + _serve_steps(module)]
+    steps, serve, _, _ = _load(pipeline)
+    order = [s.name for s in steps + serve]
     store = LocalCasStore(store_dir)
     records = [m for m in latest_by_step(ManifestLog(_log_dir(pipeline, manifests_dir)).entries(), order)
                if not step or m["step"] in step]

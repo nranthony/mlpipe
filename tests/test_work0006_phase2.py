@@ -46,7 +46,9 @@ def test_work0006_cvplan_carries_era_semantics_in_meta():
     eras = pl.Series("era", [f"e{i:02d}" for i in range(12) for _ in range(3)])
     plan = build_plan(eras, CVConfig(n_folds=3, purge_eras=1, embargo_eras=2))
     assert plan.group_column == "era"
-    assert plan.meta == {"purge_eras": 1, "embargo_eras": 2}
+    # work/0015 C10 adds rows_hash (ADR-0013) beside the era semantics
+    assert plan.meta.keys() - {"rows_hash"} == {"purge_eras", "embargo_eras"}
+    assert (plan.meta["purge_eras"], plan.meta["embargo_eras"]) == (1, 2)
 
 
 def test_work0006_cvplan_hash_unchanged_by_refactor():

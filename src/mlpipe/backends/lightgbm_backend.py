@@ -21,8 +21,27 @@ DEFAULTS = {
 }
 
 
+# `early_stopping_round` and every alias the installed LightGBM (4.7) maps to it
+# (`lightgbm.basic._ConfigAliases.get("early_stopping_round")`)
+EARLY_STOPPING = ("early_stopping_round", "early_stopping_rounds", "early_stopping",
+                  "n_iter_no_change")
+
+
 def _matrix(X: pl.DataFrame) -> np.ndarray:
-    return X.to_numpy().astype(np.float32)
+    # copy=False: a float32 frame (a scaled table) is not copied a second time
+    return X.to_numpy().astype(np.float32, copy=False)
+
+
+def _reject_early_stopping(params: dict[str, Any]) -> None:
+    found = sorted(k for k in params if k in EARLY_STOPPING)
+    if found:
+        raise ValueError(
+            f"LightGBM early stopping ({', '.join(found)}) is not supported: train's "
+            "eval set is the fold's own validation rows, so stopping on it would pick "
+            "the round count on the rows the out-of-fold score is computed on and bias "
+            "that score upward. Set n_estimators instead (the eval chart's best "
+            "iteration shows where the validation curve turned)"
+        )
 
 
 class LightGBMBackend:
@@ -44,6 +63,7 @@ class LightGBMBackend:
     ) -> None:
         from lightgbm import record_evaluation
 
+        _reject_early_stopping(params)
         self._model = self._estimator(params)
         self._columns = X.columns
         train = _matrix(X)
@@ -70,6 +90,12 @@ class LightGBMBackend:
     def predict(self, X: pl.DataFrame) -> np.ndarray:
         return self._model.predict(_matrix(X))
 
+    def contributions(self, X: pl.DataFrame) -> np.ndarray:
+        """Per-row SHAP contributions (TreeSHAP), rows x (features + 1): one column
+        per feature in `X`'s order, then the bias (expected value). Each row sums to
+        the model's raw score, which for this regressor is its prediction."""
+        return np.asarray(self._model.predict(_matrix(X), pred_contrib=True))
+
     def history(self) -> dict[str, list[float]]:
         return dict(self._history)
 
@@ -89,3 +115,9 @@ class LightGBMBinaryBackend(LightGBMBackend):
 
     def predict(self, X: pl.DataFrame) -> np.ndarray:
         return self._model.predict_proba(_matrix(X))[:, 1]
+
+    def contributions(self, X: pl.DataFrame) -> np.ndarray:
+        """As the regressor's, but in RAW-SCORE (log-odds) space: each row sums to
+        logit(predict(X)), not to the probability. SHAP values are additive only
+        before the sigmoid."""
+        return super().contributions(X)

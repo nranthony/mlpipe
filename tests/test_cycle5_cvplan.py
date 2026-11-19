@@ -54,6 +54,11 @@ def test_cycle5_plan_hash_changes_iff_config_or_eras_change():
     assert build_plan(era_series(), CVConfig(n_folds=4, purge_eras=3, embargo_eras=1)).plan_hash != base
 
 
+def test_cycle5_n_folds_at_least_two():
+    with pytest.raises(ValueError, match="greater than or equal to 2"):
+        CVConfig(n_folds=1)
+
+
 def test_cycle5_assert_same_plan_guard():
     a = {"meta": {"plan_hash": "abc"}}
     assert assert_same_plan(a, {"meta": {"plan_hash": "abc"}}) == "abc"

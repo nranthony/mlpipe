@@ -25,6 +25,8 @@ existed.
 from __future__ import annotations
 
 import importlib
+import os
+import sys
 from importlib.metadata import entry_points
 from types import ModuleType
 
@@ -54,7 +56,33 @@ def registered(group: str, builtins: dict[str, str]) -> dict[str, str]:
 
 
 def pipeline_module(name: str) -> ModuleType:
+    """A registered name, else a dotted module path importable from the working
+    directory (ADR-0011): an agent can write a pipeline and run it at once,
+    without installing an entry point."""
     targets = registered(PIPELINES, BUILTIN_PIPELINES)
-    if name not in targets:
-        raise KeyError(f"unknown pipeline {name!r}; registered: {sorted(targets)}")
-    return importlib.import_module(targets[name])
+    if name in targets:
+        return importlib.import_module(targets[name])
+    module = _project_module(name)
+    if module is None:
+        raise KeyError(
+            f"unknown pipeline {name!r}; registered: {sorted(targets)}; or give a dotted "
+            "module path importable from the working directory that defines build_steps "
+            "(e.g. experiments.cluster_ablation)"
+        )
+    return module
+
+
+def _project_module(name: str) -> ModuleType | None:
+    if not all(part.isidentifier() for part in name.split(".")):
+        return None
+    # Left on sys.path: signatures locate the module's source later by find_spec.
+    cwd = os.getcwd()
+    if cwd not in sys.path:
+        sys.path.insert(0, cwd)
+    try:
+        module = importlib.import_module(name)
+    except ModuleNotFoundError as exc:
+        if exc.name and (name == exc.name or name.startswith(f"{exc.name}.")):
+            return None  # the module itself is absent
+        raise  # it exists but imports something missing: that error is the useful one
+    return module if hasattr(module, "build_steps") else None

@@ -32,6 +32,22 @@ def estimate_vram_gb(n_features: int, hidden: list[int], batch_size: int) -> flo
     return (params * 4 * 4 + activations * 4 * 2) / 2**30
 
 
+def check_complete(X: pl.DataFrame, where: str) -> None:
+    """Refuse nulls and NaN: one of either turns the MLP's loss, and every
+    prediction, into NaN. Counted with polars (NaN only on float columns), so an
+    int8 frame is never copied to float just to look."""
+    nulls = dict(zip(X.columns, X.null_count().row(0), strict=True)) if X.width else {}
+    floats = [c for c, dtype in X.schema.items() if dtype.is_float()]
+    nans = dict(zip(floats, X.select(pl.col(floats).is_nan().sum()).row(0), strict=True)) if floats else {}
+    bad = sorted(c for c in X.columns if nulls.get(c) or nans.get(c))
+    if bad:
+        raise ValueError(
+            f"torch_mlp {where}: {sum(nulls.values())} null and {sum(nans.values())} NaN "
+            f"values in {len(bad)} feature column(s), e.g. {bad[:5]}. The MLP cannot use "
+            "missing values: fill them in the cleaning step (LightGBM handles nulls itself)"
+        )
+
+
 class TorchMLPBackend:
     def __init__(self) -> None:
         self._model = None
@@ -56,6 +72,9 @@ class TorchMLPBackend:
     ) -> None:
         import torch
 
+        check_complete(X, "fit")
+        if eval_set is not None:
+            check_complete(eval_set[0], "fit eval set")
         p = {**DEFAULTS, **params}
         self._history: dict[str, list[float]] = {"train_mse": []}
         if eval_set is not None:
@@ -97,18 +116,29 @@ class TorchMLPBackend:
                 model = self._model.to(device)
         self._model = model.eval().cpu()  # stored on CPU: picklable, portable
 
-    def predict(self, X: pl.DataFrame) -> np.ndarray:
+    def _forward(self, module, X: pl.DataFrame, where: str) -> np.ndarray:
+        """`module` over `X` in batches, no grad: the source dtype stays on the
+        CPU and each batch is cast on the device, as in fit."""
         import torch
 
+        check_complete(X, where)
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        model = self._model.to(device)
+        module.eval().to(device)  # shares the model's layers: moves them too
         features = torch.from_numpy(np.ascontiguousarray(X.to_numpy()))
         outs = []
         with torch.no_grad():
             for start in range(0, len(features), 65536):
-                outs.append(model(features[start : start + 65536].to(device).float()).cpu())
-        self._model = model.cpu()
-        return torch.cat(outs).squeeze(1).numpy()
+                outs.append(module(features[start : start + 65536].to(device).float()).cpu())
+        module.cpu()
+        return torch.cat(outs).numpy()
+
+    def predict(self, X: pl.DataFrame) -> np.ndarray:
+        return self._forward(self._model, X, "predict").squeeze(1)
+
+    def embed(self, X: pl.DataFrame) -> np.ndarray:
+        """Last hidden layer's activations (after its ReLU; dropout is off in eval),
+        rows x hidden[-1], float32. With no hidden layers it is the input itself."""
+        return self._forward(self._model[:-1], X, "embed").astype(np.float32, copy=False)
 
     def history(self) -> dict[str, list[float]]:
         return {k: list(v) for k, v in getattr(self, "_history", {}).items()}

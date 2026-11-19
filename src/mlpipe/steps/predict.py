@@ -23,6 +23,7 @@ import polars as pl
 
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.core.signature import module_code_hash
+from mlpipe.steps.guards import check_predictions
 
 
 def default_prepare(frame: pl.DataFrame, bundle: dict[str, Any]) -> tuple[pl.DataFrame, pl.DataFrame]:
@@ -70,12 +71,16 @@ class PredictStep(Step):
         transformer = ctx.get("fitted_transformer")
         stored = ctx.get("model")
         model = stored["full"]
-        if stored.get("backend_code") != module_code_hash(type(model).__module__):
+        # hash the module train hashed; models trained before it was stored fall
+        # back to the class's own module, as before
+        module = stored.get("backend_module") or type(model).__module__
+        if stored.get("backend_code") != module_code_hash(module):
             raise RuntimeError("backend code changed since this bundle was trained; retrain")
 
         feats, ids = (self.prepare or default_prepare)(ctx.get(self.frame_key), bundle)
         matrix = transformer.transform(feats.to_numpy())
         preds = model.predict(pl.from_numpy(matrix, schema=bundle["features"]))
+        check_predictions(preds, "predict")
         result = ids.with_columns(pl.Series("prediction", preds))
         if self.finish:
             result = self.finish(result, bundle)
@@ -87,4 +92,5 @@ class PredictStep(Step):
         ctx.log_meta("bundle", hashes["model_bundle"])
         ctx.log_meta("model_name", bundle.get("model_name"))
         ctx.log_meta("plan_hash", bundle.get("plan_hash"))
+        ctx.log_meta("rows_hash", bundle.get("rows_hash"))
         return StepResult(outputs={"predictions": art})
