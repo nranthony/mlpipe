@@ -47,7 +47,10 @@ tournament pipeline.
   follow config (ADR-0011, Proposed): `build_steps` and `build_serve_steps` may take one
   argument, the raw config dict, and the CLI calls them with it (a zero-argument
   function is called as before). The top-level `pipeline` key (`dict`, default `{}`)
-  carries the structure parameters they read (which branches, how many). The CLI
+  carries the structure parameters they read (which branches, how many); a module's
+  `PIPELINE_CONFIG` (a `StrictConfig` model) validates it, so `--set pipeline.brnaches=…`
+  is an error, and a module whose `build_steps` takes no config argument rejects any
+  `pipeline` key. The CLI
   applies `--set` before it builds the steps, the tracker and the tune settings, so
   `--set pipeline.*`, `--set tracker.*` and `--set tune.*` all take effect. A
   config-shaped module (one whose `build_steps` takes the argument) may not build every
@@ -96,13 +99,16 @@ step class appear twice in a pipeline (`mlpipe.compose.branch`, §2).
 **Signature** — hash over (step name, step code version, resolved config subtree for the
 step, input artifact hashes keyed by logical key, `CORE_SIGNATURE_VERSION`, and, only
 when non-empty, `params` and `bind`). `params` is the step instance's own attributes
-(`Step.params()`: `vars(self)` minus `name` and `key_map`, `None` dropped), so
-constructor arguments count as behaviour: scalars, lists, tuples and dicts are hashed
-as given, a module-level function as `module:qualname`, and anything else (a lambda, a
-closure, an object) raises `TypeError` when the signature is computed. `bind` is the
+(`Step.params()`: `vars(self)` minus `name`, `key_map` and any attribute whose name
+starts with `_`, `None` dropped), so constructor arguments count as behaviour: scalars,
+lists, tuples and dicts are hashed as given, a `Path` as its text, a module-level
+function as `module:qualname`, and anything else (a lambda, a closure, an object)
+raises `TypeError` when the signature is computed. State that is not behaviour (a
+client, a cache, a handle) belongs in a `_private` attribute. `bind` is the
 key map. A step with no instance state and no binding keeps its signature. A function
-passed to the constructor also pulls its defining module's source into the code
-closure, so editing its body moves the signature. `canonical_json` writes sets as
+passed to the constructor, or nested in a list or dict parameter, also pulls its
+defining module's source into the code closure, so editing its body moves the
+signature. `canonical_json` writes sets as
 sorted lists. Code version = hash of the step's source file **closure**:
 its own module, every module under `mlpipe.steps.*` / `mlpipe.backends.*` — and, for a
 host step, under the host's own top-level package — reachable from it by import, and
@@ -143,8 +149,14 @@ commit, versions of key packages), input
 hashes, output hashes, metrics summary, and the `run_id` shared by every manifest of
 one `Pipeline.run` (in no signature); failed runs add `error` and `traceback`.
 A manifest also records `kinds` (`{actual key: kind}` for outputs that have one; a cache
-hit copies it from the record it reuses, and older manifests lack it). `index.jsonl`
-appends are `flock`ed, and `ManifestLog.entries()` reads incrementally: it keeps its
+hit copies it from the record it reuses, and older manifests lack it). Every record
+also carries `params` (the step's constructor parameters as hashed), `bind` (its key
+map) and `pipeline` (the config's top-level structure dict), so a manifest alone says
+how the step was built; a cache hit records the current step's values, which hashed to
+the same signature. Older manifests lack these three. `index.jsonl`
+appends are `flock`ed; `write()` first checks that the file ends in a newline and, if a
+writer was killed mid-line, starts the new record on a fresh line so it is not merged
+into the torn one. And `ManifestLog.entries()` reads incrementally: it keeps its
 byte offset, parses only complete new lines, starts over if the file was replaced or
 shrank, and skips an unparsable line with a warning instead of failing every lookup.
 A step interrupted (Ctrl-C included) writes its `failed` manifest before the exception
@@ -154,14 +166,29 @@ walkable from any model back to raw data + config + commit.
 
 **Comparability** (ADR-0013, Proposed) — `plan_hash` covers the group or era list and the
 CV config, not which rows are in the folds, so equal plan hashes do not prove equal
-rows. `FoldPlan.meta["rows_hash"]` is the sha256 of the row-order key sequence the folds
-index: the split step's `id_column` values if configured, else the group column
-(`GroupKFoldStep`) or the era column (`CVPlanStep`); `None` for a group k-fold with
-neither. `id_column` is excluded from the hashed CV config, so `plan_hash` formulas are
-unchanged. `eval_report`, `score_report` and the model bundle carry `rows_hash` beside
-`plan_hash`. Two runs are comparable only if both hashes match; a `None` `rows_hash`
-is "row identity unverified", never comparable (`mlpipe compare`, §5). Not covered: which
-validation-holdout rows were scored.
+rows. Three hashes close that (`steps/identity.py`, all over row-order value sequences):
+
+- `split_rows_hash`, recorded by the split step in `FoldPlan.meta` and its step meta: the
+  `id_column` values if configured, else the group column (`GroupKFoldStep`) or the era
+  column (`CVPlanStep`); `None` for a group k-fold with neither. An ingredient, not the
+  comparison key. `id_column` is excluded from the hashed CV config, so `plan_hash`
+  formulas are unchanged.
+- `rows_hash`, computed by every step that scores out-of-fold predictions (`ScoreStep`
+  and both evaluate steps) over the plan's `split_rows_hash` and every column of the
+  scored table except `prediction`: row keys and targets in row order. Feature columns
+  are not in it, so "with and without a feature" stays comparable; re-sampled or
+  regenerated rows do not. A plan built over another row count than the table is refused.
+- `holdout_hash`, added by the evaluate steps, which also score the full model on a
+  holdout: its target and group or era column.
+
+`eval_report`, `score_report` and the model bundle carry `rows_hash` beside `plan_hash`;
+an evaluate step's report and the bundle also carry `holdout_hash`, and `register` and
+`predict` log both. Runs (or arms) are comparable only if `plan_hash` and `rows_hash`
+match and, where a holdout was scored, `holdout_hash` matches. A missing hash is "row
+identity unverified", never comparable (`mlpipe compare`, §5). The hash depends on row
+order: the same rows re-sorted read as not comparable. Comparable means the same rows,
+targets and split, not that a difference exceeds noise. A plan pickled before the rename
+holds `rows_hash` in the split's slot, which the scoring steps still read.
 
 **Promotion** — accepting a run, only via `mlpipe promote <bundle-hash>` (ADR-0006):
 moves the MLflow alias and writes the `baselines.yaml` slot `{pipeline: {alias: pin}}`
@@ -180,10 +207,10 @@ pass that record to `gc --root-file`, so the champion's lineage stays a gc root.
 | 2 | Validate | raw tables → `validated_*` (zero-copy aliases) + `validation_report` | pandera schemas: columns, the configured era column, feature dtypes against an allow-list, per-dtype null bounds, era monotonicity, row counts vs previous snapshot. Hard gate — fail loud. The report holds content only; the previous row counts it compared against go in manifest meta. |
 | 3 | Clean & transform | validated → `clean_table` + `clean_validation` + `serve_recipe` | Stateless only. `serve_recipe` (cleaner + source era column) is what serving replays on live rows; register takes it as an input. Renames the source's era column to the canonical `era` (v6.0: `date`) and drops `exclude_features`, so nothing downstream knows source names. Same input ⇒ same output. Polars exprs; validation cleaned with the same exprs so downstream skew checks have a target. |
 | 4 | Feature engineering | clean → `feature_table` + `feature_validation` + `fitted_transformer` | Fitted transforms learn from train only and are **unsupervised**: `fit` sees the feature matrix, never the target. A target-aware transform (target encoding, supervised selection) fitted here would leak across CV folds, so it fits per fold inside the ModelBackend instead. The transformer is a versioned artifact that travels with the model; `feature_validation` is what the skew guard compares against. |
-| 5 | Split / CV plan | feature table + cv config → `fold_plan` | Era-aware, purged, embargoed. Eras are sorted into time order (ISO dates and padded ids as strings, `(len, str)` for unpadded ids), never taken in row order. The plan is an artifact with its own hash; model comparisons must cite the same plan hash and `rows_hash` (§1, Comparability), which an optional `id_column` (`CVConfig`, `GroupKFoldConfig`) names the rows for without entering `plan_hash`. `n_folds` is at least 2, and `CVPlanStep` refuses a plan with a fold whose train or validation side is empty (`check_folds`; purge and embargo can swallow a fold). The `FoldPlan` type is domain-free (`folds`, `plan_hash`, `group_column`, `meta`): era, purge and embargo are this step's semantics and travel in `meta`. Generic alternative for the same slot: `GroupKFoldStep` (`steps/groupcv.py`; a group never straddles a split; no group column = shuffled row k-fold). |
+| 5 | Split / CV plan | feature table + cv config → `fold_plan` | Era-aware, purged, embargoed. Eras are sorted into time order (ISO dates and padded ids as strings, `(len, str)` for unpadded ids), never taken in row order. The plan is an artifact with its own hash; model comparisons must cite the same `plan_hash`, `rows_hash` and `holdout_hash` (§1, Comparability). This step records `split_rows_hash` and `n_rows` in `FoldPlan.meta`; an optional `id_column` (`CVConfig`, `GroupKFoldConfig`) names the rows for it without entering `plan_hash`. `n_folds` is at least 2, and `CVPlanStep` refuses a plan with a fold whose train or validation side is empty (`check_folds`; purge and embargo can swallow a fold). The `FoldPlan` type is domain-free (`folds`, `plan_hash`, `group_column`, `meta`): era, purge and embargo are this step's semantics and travel in `meta`. Generic alternative for the same slot: `GroupKFoldStep` (`steps/groupcv.py`; a group never straddles a split; no group column = shuffled row k-fold). |
 | 6 | Train & tune | features + fold_plan + model config → `model`, `oof_preds`, `train_history`, `feature_importance` | Via ModelBackend port. `model` is a `{full, fold_models}` bundle so stored state alone reproduces OOF (5x size, no retraining needed for audit). A backend with the optional CurveBackend members (ADR-0010) gets each fold's validation rows as an eval set: its per-iteration history (`fold, iteration, split, metric, value`) and gain importances (per fold model and full) are artifacts, and the curves also go to the tracker step-indexed. Other backends give empty frames. A backend that returns NaN for a row it was asked to predict fails the step (`steps/guards.py`); only rows no fold validates (a purged plan) stay NaN in `oof_preds`. The model artifact also stores `backend_module`, the registered module its `backend_code` hash covers. `oof_preds` is the `predictions` shape (group column, `prediction`, then the target). LightGBM early-stopping parameters (`early_stopping_round` and its aliases) are rejected: the eval set is the fold's own validation rows, so stopping on it would pick the round count on the rows the OOF score is computed on; set `n_estimators`. Optuna via `mlpipe tune`. |
-| 7 | Evaluate | model + oof_preds + fold_plan + feature_validation → `eval_report` + `eval_chart` (metrics JSON + standalone plotly HTML) | Era-wise corr, sharpe, drawdown, feature exposure — for OOF (`mean_corr`, …) and for the full model on the validation holdout (`val_mean_corr`, …), side by side. Eras with unresolved targets are skipped, and so are the first `purge_eras` validation eras, whose labels overlap the full model's last train eras (`val_skipped_eras` in the report). The per-era scorer is configured by import path (`evaluate.scorer: "pkg.mod:fn"`, declared via `code_deps`); the step default is rank-Pearson, the Numerai example uses a `numerai_corr` port. Both evaluate steps put `rows_hash` beside `plan_hash` in the report and log it, and raise on NaN holdout predictions. Payout-accurate scoring (NCORR, MMC) is the host's job. A host's frozen holdout must never be the input of a cached step: every run would spend it. Log metrics to MLflow. Generic alternative for the same slot: `TabularEvalStep` (`task: regression` → rmse, mae, r2, corr; `task: binary` → roc_auc, pr_auc, log_loss, brier, accuracy, which need probabilities, so use a classifier backend such as `lightgbm_binary` whose `predict` returns P(y=1)). `TabularEvalStep` also reads `train_history` and `feature_importance` and writes an `eval_chart` (ROC, PR, calibration, confusion / predicted-vs-actual, curves, importance) and a `curves` summary (best vs final iteration per metric) in the report. Generic `ProfileStep` (`steps/profile.py`, ADR-0010): `clean_table` → `data_profile` + `profile_chart`; nothing consumes it, so it never invalidates training. |
-| 8 | Register & package | model + transformer + eval → `model_bundle` | The bundle holds model + fitted transformer + feature list + plan hash and `rows_hash` (absent from a report written before ADR-0013, then `None`), plus the serving recipe when the pipeline declares one (`RegisterStep(recipe="serve_recipe")`: Numerai's clean emits the fill and source era column as an artifact). Registry versions are created only by `mlpipe promote` (ADR-0006). |
+| 7 | Evaluate | model + oof_preds + fold_plan + feature_validation → `eval_report` + `eval_chart` (metrics JSON + standalone plotly HTML) | Era-wise corr, sharpe, drawdown, feature exposure — for OOF (`mean_corr`, …) and for the full model on the validation holdout (`val_mean_corr`, …), side by side. Eras with unresolved targets are skipped, and so are the first `purge_eras` validation eras, whose labels overlap the full model's last train eras (`val_skipped_eras` in the report). The per-era scorer is configured by import path (`evaluate.scorer: "pkg.mod:fn"`, declared via `code_deps`); the step default is rank-Pearson, the Numerai example uses a `numerai_corr` port. Both evaluate steps put `rows_hash` (over the scored OOF table, §1) and `holdout_hash` (the holdout's target and group or era) beside `plan_hash` in the report and log them, refuse a plan built over another row count, and raise on NaN holdout predictions. Payout-accurate scoring (NCORR, MMC) is the host's job. A host's frozen holdout must never be the input of a cached step: every run would spend it. Log metrics to MLflow. Generic alternative for the same slot: `TabularEvalStep` (`task: regression` → rmse, mae, r2, corr; `task: binary` → roc_auc, pr_auc, log_loss, brier, accuracy, which need probabilities, so use a classifier backend such as `lightgbm_binary` whose `predict` returns P(y=1)). `TabularEvalStep` also reads `train_history` and `feature_importance` and writes an `eval_chart` (ROC, PR, calibration, confusion / predicted-vs-actual, curves, importance) and a `curves` summary (best vs final iteration per metric) in the report. Generic `ProfileStep` (`steps/profile.py`, ADR-0010): `clean_table` → `data_profile` + `profile_chart`; nothing consumes it, so it never invalidates training. |
+| 8 | Register & package | model + transformer + eval → `model_bundle` | The bundle holds model + fitted transformer + feature list + plan hash, `rows_hash` and `holdout_hash` (absent from a report written before ADR-0013, then `None`), plus the serving recipe when the pipeline declares one (`RegisterStep(recipe="serve_recipe")`: Numerai's clean emits the fill and source era column as an artifact). Registry versions are created only by `mlpipe promote` (ADR-0006). |
 
 **Generic steps and composition (ADR-0011/0012, Proposed).** Beyond the slots above,
 `steps/` holds generic steps that read and write the kinds of §1, so they work on any
@@ -194,11 +221,13 @@ bound) name.
   `metrics`: `metrics`, `plan_hash`, `rows_hash`, `task`, `target`). It needs no model,
   so it scores a blend or a host model's output. Config: `task` (`regression` or
   `binary`), `target` (default: the column after `prediction`). Rows with a NaN
-  prediction are dropped; a plan that indexes past the table's rows raises.
+  prediction are dropped; a plan built over another row count than the table, or one that
+  indexes past its rows, raises. `rows_hash` is computed here from the table, not copied
+  from the plan (§1).
 - `BlendStep(sources=[keys])` (`steps/blend.py`): two or more `predictions` tables →
   `blend_preds`, the weighted mean of `prediction` (config `weights`, default equal,
   normalised). It refuses sources whose row count, id columns or target differ; a row
-  any source left NaN stays NaN. `sources` are constructor state, so they are in the
+  any weighted source left NaN stays NaN, and a source with weight 0 takes no part. `sources` are constructor state, so they are in the
   signature and are the step's inputs.
 - `ClusterStep` (`steps/cluster.py`): `feature_table` + `feature_validation` →
   `clustered_table`, `clustered_validation` (each plus an Int32 `feature_cluster`),
@@ -216,13 +245,16 @@ bound) name.
   `<name>_<label>` and every key produced inside the list, except `shared`, to
   `<key>_<label>`, along with the list's own reads of it. Keys produced outside the list
   (the common upstream) stay as they are. Each branch caches and is configured on its own.
+  `branch` raises if a step reads a key that a later step in the list produces (it would
+  be renamed to a key nothing has produced yet); put the producer first.
 
 The builtin pipeline `demo-branches` (`steps/demo_branches.py`) is the worked example: the
 `demo-tabular` customers feed one fold plan, then a `plain` branch (`train_plain`,
 `score_plain`) and a `clustered` branch (`cluster_clustered`, `train_clustered` reading
 `clustered_table`, `score_clustered`, `explain_clustered`); with both, a `blend` and a
-`score_blend` follow. `pipeline.branches` picks the branches; every score reads the one
-`fold_plan`, so all cite one `plan_hash` and `rows_hash`. Changing `train_plain` re-runs
+`score_blend` follow. `pipeline.branches` picks the branches (the module's `PIPELINE_CONFIG` validates it);
+every score reads the one `fold_plan` and scores the same rows, so all cite one
+`plan_hash` and `rows_hash`. Changing `train_plain` re-runs
 that branch and the blend only.
 
 **Serving (ADR-0007)** is a second step list in the same module and manifest log:
@@ -291,7 +323,7 @@ for the authoritative signatures. Summary:
   accepts), `run(from_step, to_step, overrides, tag, seeds)`, `span(from, to)`,
   `resolved_config(overrides)` (validation only, before anything runs), `lineage(hash)`.
   Construction raises `ValueError` for two steps with one name, or two steps producing
-  one actual key; `span` (called by `run`) raises for an unknown `--from`/`--to` or a
+  one actual key (`check_steps`, also run by `mlpipe describe`, which creates no log); `span` (called by `run`) raises for an unknown `--from`/`--to` or a
   `--from` after `--to`, and the CLI turns that into a usage error.
 
 Rules: no inheritance deeper than Step → ConcreteStep. Fitted transforms use the
@@ -330,7 +362,10 @@ protocol. Plotting/metrics hide behind plain functions, not classes.
   (`register.id_columns`). The old `serve_input`/`prepare` module hooks are refused
   (ADR-0007). Output: ids + `prediction`, unless the PredictStep has a `finish(scored,
   bundle)` hook (a module-level function, in the signature like `prepare`; one row per
-  scored row), e.g. Titanic's threshold into `PassengerId, Survived`.
+  scored row), e.g. Titanic's threshold into `PassengerId, Survived`. `predict` seeds and
+  reads the keys the (possibly bound) `PredictStep` actually uses. `promote` guards its
+  tracker calls: a tracker that fails to build or answer warns and leaves
+  `registry_version` null; the `baselines.yaml` pin and the manifest are still written.
 - **Store hygiene:** `mlpipe gc --dry-run [--keep-days 30] [--root-file <path>]` lists
   store files that no pinned, promoted or root-file bundle's lineage, and no manifest
   from the window, reaches. A root file is any text naming 64-hex hashes. It
@@ -351,27 +386,45 @@ protocol. Plotting/metrics hide behind plain functions, not classes.
   grouping) and `promote` records are skipped and counted. A run selector is a tag
   (exact; the newest run wins when several share it, with a note on stderr) or a
   `run_id` prefix (ambiguous is an error).
+  - `mlpipe run … [--json]` prints one line per step and a summary line
+    `run <run_id[:8]> tag=<tag|-> : N steps (S success, C cached)`; `--json` prints
+    `{run_id, tag, steps: [{step, status, signature, outputs, metrics}]}` with full hashes.
   - `mlpipe describe --pipeline <p> [--config f] [--set k=v] [--json]`: the steps in
     order with their *actual* input and output keys (and `key_map` when bound), each
-    step's config JSON schema, the serve steps, and the config the steps were built from.
+    step's config JSON schema and `effective_config` (that subtree validated by the
+    step's model: the value the step runs with), the serve steps (`default_serve_step`
+    marks the `PredictStep` a module without `build_serve_steps` gets), and the config the
+    steps were built from. It runs the duplicate-name and duplicate-key checks, so a
+    shape `run` would refuse fails here.
   - `mlpipe runs --pipeline <p> [--limit N] [--json]`: one row per run, newest first:
     time, tag, step counts (`success`, `cached`, `failed`), metrics, `plan_hash`,
-    `rows_hash`, and `mixed` when a run's steps disagree on a hash.
-  - `mlpipe show --pipeline <p> --run <id|tag>`: `show` for that run's steps instead of
-    each step's latest.
+    `rows_hash`, `holdout_hash`, and `mixed` when a run's steps disagree on a hash.
+  - `mlpipe show --pipeline <p> --run <id|tag> [--config f] [--set k=v]`: `show` for
+    that run's steps instead of each step's latest. `--config`/`--set` build the
+    pipeline as `run` would; they only change the step order of a config-shaped pipeline.
   - `mlpipe compare --pipeline <p> --runs a,b[,…] [--out page.html] [--json]`: metrics
-    side by side, only the config keys that differ, each run's hashes, and a verdict:
-    `comparable` (both hashes match in every run), `row identity unverified` (a
-    `rows_hash` is missing) or `not comparable` (a hash differs, a run has no
-    `plan_hash`, or its steps disagree). Only a `comparable` verdict yields `best`
-    (metric to run, not for count-like metrics or ties). It reports and exits 0; it
-    does not gate. A metric keeps its plain name unless two steps log it, then each is
-    `<step>.<metric>`.
+    side by side, each run's hashes, and a verdict: `comparable` (`plan_hash` and
+    `rows_hash`, and `holdout_hash` where a run has one, match in every run), `row
+    identity unverified` (a hash is missing) or `not comparable` (a hash differs, a run
+    has no `plan_hash`, or its steps disagree). Only a `comparable` verdict yields `best`
+    (metric to run), and then not for a metric of unknown direction (neither list in
+    `steps/charts.py` `metric_direction` names it, or both do), a NaN or missing value, a
+    count-like metric or a tie. What differs: `config_diff` (config keys, `params`,
+    `bind` and `pipeline` values that differ, `steps_only_in` for steps not in every
+    run) and `steps_differ`, "steps whose computation differs" with a cause per step
+    (`config`, `params/keys`, `inputs`, or `code` when none of those explains the
+    signature); a `code` cause prints a warning that the code changed, since the verdict
+    is about the data, not the method. With ONE run, `--runs X` compares that run's
+    scoring steps (a step whose meta has a `plan_hash` and logged metrics) as arms,
+    labelled by step name, under the same verdict and best rules; the config lists are
+    empty then. It reports and exits 0; it does not gate. A metric keeps its plain name
+    unless two steps log it, then each is `<step>.<metric>`.
   - `mlpipe view --pipeline <p> [--runs …] [--key K] [--color col] [--out page.html]`:
     renders every kind-tagged output of the chosen runs (default: the newest) with the
     view for its kind (`mlpipe.views.VIEWS`: `predictions`, `curves`, `importance`,
     `attribution`, `embedding` (2-D PCA, coloured by any column), `assignments`,
-    `graph_edges`, `series`, `matrix`, `metrics`), overlaying runs where that fits.
+    `graph_edges`, `series`, `matrix`, `metrics`), overlaying runs where that fits and
+    several outputs of one kind (one per branch) in one view, labelled by output key.
     Kinds without a view, and artifacts a view cannot read, are listed on the page under
     "Not drawn". Frames are sampled with a fixed seed (at most 5000 points per trace),
     but each artifact is loaded whole. The page lists every hash it read and, for several
@@ -416,8 +469,8 @@ xgboost = "myproj.backends:XGBBackend"  # a ModelBackend class
 A name claimed twice is an error. Entry points come from installed metadata, so they
 appear after the host package is (re)installed. A pipeline need not be installed at all
 (ADR-0011, Proposed): `--pipeline` resolves a registered name first, else a dotted module
-path importable from the working directory that defines `build_steps` (the cwd is put on
-`sys.path`). The manifest log directory is the name as given
+path importable from the working directory that defines `build_steps` (the cwd is appended to
+`sys.path`, so a stray `polars.py` there cannot shadow a library). The manifest log directory is the name as given
 (`manifests/experiments.cluster_ablation`). A step class defined there is
 hashed by the usual closure (its module and the host package's imports, §1), which
 needs an importable name, so a file path is not accepted; the pipeline function's own

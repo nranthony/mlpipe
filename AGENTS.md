@@ -76,10 +76,10 @@ current system. Work proceeds in cycles defined by `goals/cycleN_*.md`, one at a
 
 ## When comparing experiments
 
-Cite the fold-plan hash and the rows hash (`plan_hash`, `rows_hash`) for both runs; use
-`mlpipe compare`, which applies the rule. If either differs, or a `rows_hash` is
-missing ("row identity unverified"), the comparison is invalid — say so instead of
-reporting a winner.
+Cite `plan_hash`, `rows_hash` and (where a holdout was scored) `holdout_hash` for both
+runs; use `mlpipe compare`, which applies the rule. If any differs, or one is missing
+("row identity unverified"), the comparison is invalid — say so instead of reporting a
+winner.
 
 ## When blocked
 

@@ -17,8 +17,9 @@
   [docs/adopting.md](../docs/adopting.md).
 - work/0015 (generic, agent-operated experiments, [plan](../work/0015-generic-experiments/plan.md))
   is built on branch `work/0015-generic-experiments`: not merged, not tagged. ADRs
-  0011–0013 are Proposed, awaiting the owner's review. 326 tests pass, ruff clean
-  (2026-11-19).
+  0011–0013 are Proposed, awaiting the owner's review. An independent review and a hands-on trial
+  were run and their findings fixed (`4892c28`). 363 tests pass, ruff clean; the
+  orchestration modules are 921 lines (2026-11-19).
 - Due next: the ADR-0009 re-decision (shrink the Numerai example; its trigger, step
   14, fired) and work/0011's "one spec" (feature selection, cvplan relocation).
 - numerai-example's next full run retrains once (~30 min): the work/0013 train
@@ -786,7 +787,7 @@ Log:
   (grouped runs, curves, params, artifacts) and the first report, and closed the item.
 - 2026-11-19 — **work/0015 built: generic, agent-operated experiments** (branch
   `work/0015-generic-experiments`, [plan](../work/0015-generic-experiments/plan.md);
-  commits `7132b47`, `a70bb1c`, `ca40bd0`, then the docs). Not merged,
+  commits `7132b47`, `a70bb1c`, `ca40bd0`, `6fe3bd0` docs, `4892c28` review fixes). Not merged,
   not tagged; ADR-0011, 0012 and 0013 are Proposed for the owner's review.
   - **Triggered by:** a five-reviewer audit the same day found one-model-per-pipeline
     rigidity and several silent-wrong-result bugs.
@@ -800,8 +801,11 @@ Log:
       and tune are built, and `--pipeline <dotted.module>` from the working directory.
     - *Kinds and arrays (ADR-0012):* `ctx.put(..., kind=)`, `kinds` in manifests,
       `mlpipe.kinds`, the `npy` codec.
-    - *Split identity (ADR-0013):* `rows_hash` beside `plan_hash` in the fold plan,
-      eval and score reports and the bundle; optional `id_column`; Titanic sets it.
+    - *Split identity (ADR-0013):* the split records `split_rows_hash` (optional
+      `id_column`; Titanic sets it); the scoring steps compute `rows_hash` over it and
+      the scored table's non-`prediction` columns (`steps/identity.py`); the evaluate
+      steps add `holdout_hash`; reports, bundle, register and predict carry them, and
+      `compare` requires them to match.
     - *Generic steps:* `ScoreStep`, `BlendStep`, `ClusterStep`, `ExplainStep`,
       `EmbedStep`, the `demo-branches` pipeline; LightGBM `contributions`, torch `embed`.
     - *Agent surface:* `describe`, `runs`, `show --run`, `compare`, `view`; the
@@ -812,11 +816,27 @@ Log:
       evaluate and predict; predict hashes the stored `backend_module`; torch refuses
       nulls; LightGBM early stopping rejected; `mape` is minimised; `n_folds >= 2` and
       empty folds refused.
-  - **Measured:** 326 tests pass, ruff clean. The orchestration modules (context,
-    manifest, pipeline, signature, store) are 878 lines (148, 142, 282, 195, 111), up
-    from 757, past the ~600 soft signal. The growth is key translation, kinds, the
-    incremental index reader and the tracker guards, each of which closes an audit
-    finding (ADR-0004).
+    - *Independent review and hands-on trial (`4892c28`):* both were run on the branch
+      and their findings fixed. Comparability as above (`rows_hash` had hashed only the
+      split's key column; regenerated data kept it equal). Signatures: functions nested
+      in list or dict parameters hashed by source, `_private` attributes excluded,
+      `Path` rendered as text. Manifests record `params`, `bind` and `pipeline`, and
+      `write()` repairs a torn last line. `plugins.py` appends the cwd to `sys.path`;
+      `branch` refuses a step reading a key a later step produces; `BlendStep` ignores
+      zero-weight sources. CLI: `run` prints a summary line and takes `--json`; `show`
+      takes `--config`/`--set`; `describe` shows effective config and checks step
+      shape; `compare` takes one run (arms), lists steps whose computation differs
+      with causes and warns when code differs, and names a best only for metrics of
+      known direction, never on NaN, missing values or ties; a module's
+      `PIPELINE_CONFIG` validates `pipeline.*`; `predict` uses the bound step's keys;
+      `promote`'s tracker calls are guarded.
+  - **Measured:** 363 tests pass, ruff clean (after `4892c28`). The orchestration
+    modules (context, manifest, pipeline, signature, store) are 921 lines (148, 149,
+    298, 215, 111), up from 878 before the review fixes and 757 before work/0015,
+    past the ~600 soft signal. The growth is key translation, kinds, the incremental
+    index reader, the tracker guards, and in the review fixes the `params`/`bind`
+    manifest fields, torn-line repair and nested-function hashing, each of which closes
+    an audit or review finding (ADR-0004).
   - **Promoted:** nothing; `baselines.yaml` is still absent.
   - **Owed:** every edited step's signature moves once, so numerai-example's retrain
     (~30 min) still stands, and the other pipelines recompute once with identical
@@ -824,9 +844,11 @@ Log:
   - **Known limits:**
     - an ensemble or clustered model cannot be served (`register`/`predict` take one
       model and one transformer);
-    - `rows_hash` does not cover which holdout rows were scored;
-    - Numerai's `cvplan` has no `id_column` yet, so its `rows_hash` is the era
-      sequence and cannot tell two row sets with the same eras apart;
+    - Numerai's `cvplan` has no `id_column` yet, so its `split_rows_hash` is the era
+      sequence; its `rows_hash` adds the scored table's era and target columns but no
+      row id, so two row sets with the same eras and targets in the same order cannot
+      be told apart;
+    - `rows_hash` depends on row order: the same rows re-sorted read as not comparable;
     - `mlpipe view` loads each artifact whole before sampling.
   - **Needs the owner:** accept or amend ADR-0011 to 0013; decide whether this ships as
     one tag with work/0014; decide where host experiment modules live (a research host

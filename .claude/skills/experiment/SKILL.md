@@ -164,7 +164,8 @@ mlpipe run --pipeline experiments.<slug> --tag <slug>        # must be all `cach
 ```
 
 `run` ends with a line naming the run id and tag; use the tag (or the id's first
-characters) to select the run afterwards. A smoke run proves plumbing and is never
+characters) to select the run afterwards. A tag shared by several runs selects the
+newest, which for the cached re-run above is the same result. A smoke run proves plumbing and is never
 compared with a full run. If the second full run is not all `cached`, something is
 non-deterministic: fix that before reading any metric. Variants are further runs with
 `--set … --tag <slug>-<variant>`. **Give a run made after a code edit its own tag**
@@ -180,8 +181,9 @@ mlpipe compare --pipeline experiments.<slug> --runs <tag>,<tag>      # run again
 Read the verdict line first. Only `comparable` (same `plan_hash`, same `rows_hash`,
 and the same `holdout_hash` where there is one) supports "A beat B". On any other
 verdict, report the numbers as separate facts and say why they cannot be ranked —
-never name a winner. Then read the "computation differs" list: it says whether the
-runs differ by config, by structure, or by code. A star marks the better value of one
+never name a winner. Then read the config diff (config values, `pipeline.*` structure,
+constructor params and keys) and the "computation differs" list, which gives each
+step's cause: `config`, `params/keys`, `inputs` (something upstream changed) or `code`. A star marks the better value of one
 metric; it is not a judgement that the difference is larger than noise, and metrics
 can disagree with each other.
 

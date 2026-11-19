@@ -27,7 +27,7 @@ never write to `store/` or `manifests/` yourself.
 one specific run, or to pick among several:
 
 ```bash
-uv run --no-sync mlpipe runs --pipeline <name> [--json]                 # run_id, tag, metrics, plan_hash, rows_hash
+uv run --no-sync mlpipe runs --pipeline <name> [--json]                 # run_id, tag, metrics, plan_hash, rows_hash, holdout_hash
 uv run --no-sync mlpipe show --pipeline <name> --run <id-prefix|tag> --json   # that run's steps and artifacts
 ```
 
@@ -38,23 +38,26 @@ of the run they reused, so a run reads whole.
 Before writing a script, check whether the CLI already answers it:
 
 - `mlpipe compare --pipeline <name> --runs a,b [--out page.html]`: metrics side by side,
-  the config keys that differ, and the comparability verdict.
+  the config, params and structure that differ, the steps whose computation differs,
+  and the comparability verdict. `--runs X` with one run compares that run's scoring
+  steps (branches) as arms.
 - `mlpipe view --pipeline <name> [--runs a,b] [--out page.html]`: every kind-tagged
   output (predictions, curves, importance, attribution, embedding, assignments, graph
   edges, series, matrix, metrics) drawn with the standard view, runs overlaid.
 
 Write a script only for a question those do not answer (a bespoke diagnostic, a view
-joining several artifacts). Comparing runs needs both hashes to match: `plan_hash`
-**and** `rows_hash` (`compare` prints the verdict; `runs --json` and `eval_report`/
-`score_report` carry the hashes). A missing `rows_hash` is "row identity unverified":
+joining several artifacts). Comparing runs needs the hashes to match: `plan_hash`
+**and** `rows_hash`, and `holdout_hash` where a holdout was scored (`compare` prints the
+verdict; `runs --json` and `eval_report`/`score_report` carry the hashes; a split step's
+`split_rows_hash` is only an ingredient). A missing hash is "row identity unverified":
 do not rank.
 
 Useful outputs on tabular pipelines: `clean_table` / `clean_validation` (rows),
 `oof_preds` (row-aligned with `clean_table`/`feature_table`; carries the plan's group
 column if any), `train_history` (`fold, iteration, split, metric, value`),
 `feature_importance` (`model, feature, gain`), `eval_report` (metrics, `plan_hash`,
-`curves`), `data_profile`. A `.joblib` loads with joblib; only load ones this repo's
-pipelines wrote.
+`rows_hash`, `holdout_hash`, `curves`), `data_profile`. A `.joblib` loads with joblib;
+only load ones this repo's pipelines wrote.
 
 ## 2. Write the script
 
@@ -83,10 +86,10 @@ Run it: `uv run --no-sync python reports/<pipeline>/<file>.py`.
 
 Rules:
 
-- `sources` names every artifact read, by full hash, and the fold-plan hash and rows
-  hash when model results appear. Comparing two runs whose `plan_hash` or `rows_hash`
-  differs (or whose `rows_hash` is missing) is invalid: say so on the page instead of
-  ranking them (AGENTS.md).
+- `sources` names every artifact read, by full hash, and `plan_hash`, `rows_hash` and
+  `holdout_hash` (where there is one) when model results appear. Comparing two runs
+  whose `plan_hash`, `rows_hash` or `holdout_hash` differs (or is missing) is invalid:
+  say so on the page instead of ranking them (AGENTS.md).
 - Notes state what the chart shows. **Check every claim against the numbers after
   rendering** (read the tables back from the HTML or print them) before writing it.
 - Chart colours: plotly defaults or mid-tone hex values that read on light and dark;

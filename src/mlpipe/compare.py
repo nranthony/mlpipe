@@ -318,7 +318,7 @@ def verdict_of(hashes: dict[str, Hashes], labels: dict[str, str]) -> Verdict:
                        "(different holdout rows): " + _show(hashes, labels, "holdout_hash"))
     if any(h.rows_hash is None for h in hashes.values()):
         return Verdict(UNVERIFIED, "plan_hash matches but a run has no rows_hash, so the rows "
-                       "in the folds cannot be checked (set an id_column on the CV step)")
+                       "scored cannot be checked (a run made before rows_hash existed: re-run it)")
     if held and any(h.holdout_hash is None for h in hashes.values()):
         return Verdict(UNVERIFIED, "holdout identity unverified: one run has a holdout_hash and "
                        "another has none, so the holdout rows cannot be checked")

@@ -117,6 +117,9 @@ Once one stage works, hosts can compose the generic steps instead of copying the
   Put structure parameters (how many branches, which arms) under the top-level
   `pipeline:` key and read them there. They sit outside every signature, so use them
   only for step names, key maps and constructor arguments, all of which are hashed.
+  Declare `PIPELINE_CONFIG`, a `StrictConfig` model of that dict, in the module: the CLI
+  validates `pipeline.*` against it, so a typo is an error instead of the default
+  structure. A module whose `build_steps` takes no config rejects any `pipeline` key.
   `tune` cannot search them. Name every subtree a build may omit in `DEFAULT_CONFIG`, or
   the CLI treats it as a typo.
 - **No install for experiments.** `--pipeline experiments.my_idea` runs a module in the
@@ -130,9 +133,19 @@ Once one stage works, hosts can compose the generic steps instead of copying the
   `ExplainStep`; `embed(X)` (rows x width) enables `EmbedStep`. Both take and return our
   types only (polars in, numpy out).
 - **Give the split an `id_column`.** `cvplan.id_column: <row key>` (either split step)
-  lets `rows_hash` name the actual rows. Without it, a group k-fold has no `rows_hash`
-  and `mlpipe compare` says "row identity unverified"; `CVPlanStep` falls back to the
-  era column, which does not tell two different row sets apart.
+  makes the split record a `split_rows_hash` of the actual rows. Without it a group
+  k-fold records `None` (`CVPlanStep` falls back to the era column). The scoring steps
+  (`ScoreStep`, both evaluate steps) compute `rows_hash` over the split's hash and every
+  non-`prediction` column of the table they score (keys and target), and the evaluate
+  steps add `holdout_hash`; `mlpipe compare` needs `plan_hash`, `rows_hash` and
+  `holdout_hash` to match. A host's own scoring step does not get this for free: use
+  `mlpipe.steps.identity.scored_rows_hash` and `holdout_hash` and put both in its step
+  meta (`ctx.log_meta`), or `compare` reads its runs as unverified.
+- **Keep non-behaviour state private.** A step's constructor attributes are hashed
+  (`Step.params()`), so one that is not behaviour (a client, a cache, a handle) goes in a
+  `_private` attribute, which is left out; a `Path` is hashed as its text, and a function
+  nested in a list or dict parameter has its module's source hashed. Anything else
+  that cannot be rendered raises.
 - **Read and compare.** `mlpipe describe`, `runs`, `compare` and `view` need no script;
   see the `experiment` and `report` skills.
 
@@ -150,7 +163,10 @@ Once one stage works, hosts can compose the generic steps instead of copying the
 - Early-stopping parameters on the LightGBM backends are rejected, and a backend that
   returns NaN for a scored row fails the step. A model stored before `backend_module`
   existed still serves.
-- Manifests gain `kinds`; older records lack it and read as untagged.
+- Manifests gain `kinds`, `params`, `bind` and `pipeline`; older records lack them
+  (`kinds` reads as untagged).
+- Split steps log `split_rows_hash`, not `rows_hash`; `rows_hash` now comes from the
+  scoring steps, and a plan pickled earlier is still read.
 - A zero-argument `build_steps()` needs no change.
 
 ## When mlpipe is wrong
