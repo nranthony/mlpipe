@@ -16,7 +16,7 @@ import typer
 import yaml
 
 from mlpipe.core.config import PipelineConfig, validate_config
-from mlpipe.core.pipeline import Pipeline, apply_overrides
+from mlpipe.core.pipeline import Pipeline, apply_overrides, check_steps
 from mlpipe.core.store import LocalCasStore
 from mlpipe.plugins import pipeline_module
 
@@ -48,7 +48,16 @@ def run(
     config: Path = typer.Option(None, help="YAML config file (else module default)"),
     store_dir: Path = typer.Option(Path("store"), help="artifact store root"),
     manifests_dir: Path = MANIFESTS,
+    as_json: bool = typer.Option(False, "--json", help="machine-readable, keys below"),
 ) -> None:
+    """Run the pipeline's steps (all, or `--from`..`--to`) and log every one to the
+    manifest log. Prints one line per step, then one summary line
+    `run <run_id[:8]> tag=<tag|-> : N steps (S success, C cached)`.
+
+    --json prints instead: {"run_id", "tag", "steps": [{"step", "status",
+    "signature", "outputs": {key: hash}, "metrics": {name: value}}]} (full hashes)."""
+    import json
+
     steps, serve, cfg, top = _load(pipeline, config, set_)
     log_dir = _log_dir(pipeline, manifests_dir)
     pipe = Pipeline(steps, LocalCasStore(store_dir), log_dir, cfg, _make_tracker(top, pipeline),
@@ -58,8 +67,17 @@ def run(
     except ValueError as exc:
         raise typer.BadParameter(str(exc), param_hint="--from/--to") from None
     result = pipe.run(from_step, to_step, tag=tag)
-    for m in result["manifests"]:
+    done = result["manifests"]
+    run_id = done[0]["run_id"] if done else ""
+    if as_json:
+        steps_out = [{k: m[k] for k in ("step", "status", "signature", "outputs", "metrics")}
+                     for m in done]
+        typer.echo(json.dumps({"run_id": run_id, "tag": tag, "steps": steps_out}, indent=2, default=str))
+        return
+    for m in done:
         _echo_status(m)
+    n_ok, n_cached = (sum(m["status"] == s for m in done) for s in ("success", "cached"))
+    typer.echo(f"run {run_id[:8]} tag={tag or '-'} : {len(done)} steps ({n_ok} success, {n_cached} cached)")
 
 
 def _echo_status(m: dict) -> None:
@@ -81,9 +99,30 @@ def _load(
         cfg = apply_overrides(cfg or {}, overrides)
     except ValueError as exc:
         raise typer.BadParameter(str(exc), param_hint="--set") from None
+    _check_structure(module, cfg)
     steps, serve = _build(module.build_steps, cfg), _serve_steps(module, cfg)
     names = [s.name for s in steps + serve] + _spare(module)
     return steps, serve, cfg, validate_config(cfg, names)
+
+
+def _check_structure(module, cfg: dict) -> None:
+    """The top-level `pipeline` dict shapes the steps (ADR-0011), so a typo in it
+    (`--set pipeline.brnaches=...`) would silently build the default structure.
+    A module's `PIPELINE_CONFIG` model validates it; a module whose build_steps
+    takes no config has no structure to set at all."""
+    from pydantic import ValidationError
+
+    structure = cfg.get("pipeline") or {}
+    model = getattr(module, "PIPELINE_CONFIG", None)
+    if model is not None:
+        try:
+            model.model_validate(structure)
+        except ValidationError as exc:
+            raise typer.BadParameter(f"pipeline: {exc}", param_hint="--set/--config") from None
+    elif structure and not inspect.signature(module.build_steps).parameters:
+        raise typer.BadParameter(
+            f"this pipeline takes no structure parameters (build_steps() has no config argument), "
+            f"but config sets pipeline: {structure}", param_hint="--set/--config")
 
 
 def _build(fn, cfg: dict) -> list:
@@ -253,12 +292,27 @@ def promote(
     # plan_hash/target are optional: a bundle from a pipeline without CV or a
     # single named target still promotes; the pin records what the bundle has.
     plan_hash, target = content.get("plan_hash"), content.get("target")
-    tracker = _make_tracker(_load(pipeline, config)[3], pipeline)
+    # The tracker is a view: the pin and the manifest below are the record. A tracker
+    # fault (unreachable server, bad URI) warns and leaves registry_version null,
+    # it never costs the promotion.
+    import warnings
+
+    from mlpipe.core.context import call_tracker
+
+    top = _load(pipeline, config)[3]  # a bad config is still a usage error
+    try:
+        tracker = _make_tracker(top, pipeline)
+    except Exception as exc:  # noqa: BLE001  tracker construction is part of the view too
+        warnings.warn(f"tracker unavailable, promoting without a registry entry: "
+                      f"{type(exc).__name__}: {exc}", stacklevel=1)
+        tracker = None
     version = None
     if tracker is not None:
         meta = {"plan_hash": plan_hash} if plan_hash else {}
-        version = tracker.register_model(Artifact("model_bundle", full, store.path_of(full), meta), name)
-        tracker.set_alias(name, alias, version)
+        version = call_tracker(tracker, "register_model",
+                               Artifact("model_bundle", full, store.path_of(full), meta), name)
+        if version is not None:
+            call_tracker(tracker, "set_alias", name, alias, version)
     now = datetime.now(UTC).isoformat()
     pinned = {
         "model_name": name, "alias": alias, "registry_version": version,
@@ -346,12 +400,15 @@ def predict(
     if not store.exists(bundle_hash):
         raise typer.BadParameter(f"bundle {bundle_hash[:12]} is not in the store")
     content = store.load(bundle_hash)
-    seeds = [Artifact("model_bundle", bundle_hash, store.path_of(bundle_hash), {})]
+    # The PredictStep may be bound (ADR-0011): seeds and lookups use ITS actual keys,
+    # not the logical ones it declares.
+    ps = serve[-1]
+    seeds = [Artifact(ps.actual("model_bundle"), bundle_hash, store.path_of(bundle_hash), {})]
     for key, field in (("model", "model_hash"), ("fitted_transformer", "transformer_hash")):
         h = content.get(field)
         if not h or not store.exists(h):
             raise typer.BadParameter(f"bundle {bundle_hash[:12]}: {key} {h} is not in the store")
-        seeds.append(Artifact(key, h, store.path_of(h), {}))
+        seeds.append(Artifact(ps.actual(key), h, store.path_of(h), {}))
 
     # --input replaces the source step (or, without one, feeds PredictStep directly)
     run_steps = serve[1:] if input_ is not None and has_source else serve
@@ -363,7 +420,7 @@ def predict(
         raise typer.BadParameter(str(exc), param_hint="--set/--config") from None
 
     if input_ is not None:
-        key = serve[0].outputs[0] if has_source else serve[-1].frame_key
+        key = serve[0].actual(serve[0].outputs[0]) if has_source else ps.actual(ps.frame_key)
         frame = store.save(input_, key, ext="parquet")  # streamed snapshot
         seeds.append(frame)
         now = datetime.now(UTC).isoformat()
@@ -382,7 +439,7 @@ def predict(
     for m in result["manifests"]:
         _echo_status(m)
 
-    preds = result["artifacts"]["predictions"]
+    preds = result["artifacts"][ps.actual("predictions")]
     shutil.copyfile(preds.path, out)  # same bytes: the file's sha256 is the artifact hash
     rows = result["manifests"][-1]["meta"].get("rows")
     typer.echo(
@@ -425,18 +482,22 @@ def show(
     as_json: bool = typer.Option(False, "--json", help="full records, for agents and scripts"),
     run_sel: str = typer.Option(None, "--run", help="a run_id prefix or tag (see `mlpipe runs`); "
                                                     "default: each step's latest"),
+    set_: list[str] = typer.Option(None, "--set", help="config override key.path=value; only "
+                                   "matters for the step order of a config-shaped pipeline"),
+    config: Path = typer.Option(None, help="YAML config file (else module default)"),
     store_dir: Path = typer.Option(Path("store")),
     manifests_dir: Path = MANIFESTS,
 ) -> None:
     """Read-only map from each step's latest completed run to its outputs' store
     files: what a report (ADR-0010) reads. Prints no data and writes nothing.
     `--run` shows that run's steps instead (a tag matching several runs takes
-    the newest)."""
+    the newest). `--config`/`--set` build the pipeline as `run` would, so a
+    config-shaped pipeline lists its steps in that structure's order."""
     import json
 
     from mlpipe.core.manifest import ManifestLog
 
-    steps, serve, _, _ = _load(pipeline)
+    steps, serve, _, _ = _load(pipeline, config, set_)
     order = [s.name for s in steps + serve]
     store = LocalCasStore(store_dir)
     entries = ManifestLog(_log_dir(pipeline, manifests_dir)).entries()
@@ -518,26 +579,42 @@ def _schema(step) -> dict | None:
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
-def _step_info(step) -> dict:
+def _effective(step, cfg: dict) -> dict | None:
+    """What the step would run with: its config model applied to the pipeline's
+    resolved config subtree (the model's own defaults only where the config is
+    silent). None if the step has no model or the subtree does not validate."""
+    model = getattr(step, "config_model", None)
+    if model is None:
+        return None
+    try:
+        return model.model_validate(cfg.get(step.name) or {}).model_dump(mode="json")
+    except Exception:  # noqa: BLE001  describe reports; an invalid subtree fails at run
+        return None
+
+
+def _step_info(step, cfg: dict) -> dict:
     info = {
         "name": step.name,
         "class": f"{type(step).__module__}.{type(step).__qualname__}",
         "inputs": [step.actual(k) for k in step.inputs],
         "outputs": [step.actual(k) for k in step.outputs],
         "config_schema": _schema(step),
+        "effective_config": _effective(step, cfg),
     }
     if step.key_map:
         info["key_map"] = dict(step.key_map)  # logical key -> actual registry key
     return info
 
 
-def _fields(schema: dict | None) -> str:
+def _fields(schema: dict | None, effective: dict | None = None) -> str:
     if schema is None:
         return "no config"
     props = schema.get("properties")
     if props is None:
         return "config schema unavailable"
-    return ", ".join(f"{k}={v['default']!r}" if "default" in v else k for k, v in props.items()) or "no fields"
+    eff = effective or {}
+    return ", ".join(f"{k}={eff[k]!r}" if k in eff else f"{k}={v['default']!r}" if "default" in v else k
+                     for k, v in props.items()) or "no fields"
 
 
 @app.command()
@@ -554,23 +631,34 @@ def describe(
 
     --json: {"pipeline", "steps": [S], "serve_steps": [S], "config": {...}} where S =
     {"name", "class", "inputs": [key], "outputs": [key], "config_schema": JSON
-    schema | null, "key_map"?: {logical: actual}}. A step's config lives under
-    config[name]."""
+    schema | null, "effective_config": {field: value} | null, "key_map"?: {logical:
+    actual}, "default_serve_step"?: true}. A step's config lives under config[name];
+    `effective_config` is that subtree validated by the step's model, so it shows
+    the value the step runs with (the pipeline's, else the model's default).
+    `default_serve_step` marks the PredictStep a module gets when it defines no
+    build_serve_steps: it needs a model_bundle and `--input`."""
     import json
 
     steps, serve, cfg, _ = _load(pipeline, config, set_)
-    doc = {"pipeline": pipeline, "steps": [_step_info(s) for s in steps],
-           "serve_steps": [_step_info(s) for s in serve], "config": cfg}
+    try:  # the shape errors `run` would raise, without creating a manifest log
+        check_steps(steps)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--pipeline") from None
+    doc = {"pipeline": pipeline, "steps": [_step_info(s, cfg) for s in steps],
+           "serve_steps": [_step_info(s, cfg) for s in serve], "config": cfg}
+    if not hasattr(_module(pipeline), "build_serve_steps"):
+        doc["serve_steps"][0]["default_serve_step"] = True
     if as_json:
         typer.echo(json.dumps(doc, indent=2, default=str))
         return
     for title, group in (("steps", doc["steps"]), ("serve steps", doc["serve_steps"])):
         typer.echo(f"{title}:")
         for i, s in enumerate(group, 1):
-            typer.echo(f"  {i}. {s['name']}  ({s['class']})")
+            note = "  (default serve step; needs a model_bundle and --input)" if s.get("default_serve_step") else ""
+            typer.echo(f"  {i}. {s['name']}  ({s['class']}){note}")
             typer.echo(f"       in:     {', '.join(s['inputs']) or '-'}")
             typer.echo(f"       out:    {', '.join(s['outputs']) or '-'}")
-            typer.echo(f"       config: {_fields(s['config_schema'])}")
+            typer.echo(f"       config: {_fields(s['config_schema'], s['effective_config'])}")
     typer.echo("\nconfig:")
     typer.echo(yaml.safe_dump(json.loads(json.dumps(cfg, default=str)), sort_keys=False).rstrip())
 
@@ -596,7 +684,7 @@ def runs_cmd(
 
     --json: {"pipeline", "legacy_records_skipped": n, "runs": [{"run_id", "tag",
     "ended_at", "steps": {"success","cached","failed"}, "metrics": {name: value},
-    "plan_hash", "rows_hash", "mixed": [why]}]}. Hashes are full; null when no step
+    "plan_hash", "rows_hash", "holdout_hash", "mixed": [why]}]}. Hashes are full; null when no step
     recorded one."""
     import json
 
@@ -610,7 +698,7 @@ def runs_cmd(
         h = run_hashes(r)
         rows.append({"run_id": r.run_id, "tag": r.tag, "ended_at": r.ended_at, "steps": r.counts(),
                      "metrics": metrics[r.run_id], "plan_hash": h.plan_hash,
-                     "rows_hash": h.rows_hash, "mixed": h.mixed})
+                     "rows_hash": h.rows_hash, "holdout_hash": h.holdout_hash, "mixed": h.mixed})
     if as_json:
         typer.echo(json.dumps({"pipeline": pipeline, "legacy_records_skipped": legacy, "runs": rows},
                               indent=2, default=str))
@@ -637,27 +725,53 @@ def _fmt_cell(v) -> str:
     return f"{v:.4g}" if isinstance(v, float) else str(v)
 
 
+def _code_warning(c: dict) -> str:
+    return (f"CODE DIFFERS in step(s) {', '.join(c['code_differs'])}: same config, params, keys and "
+            "inputs but a different signature, so the step's code changed. The verdict is about the "
+            "data, not the method; this is what the runs are being compared on.")
+
+
 def _compare_text(c: dict) -> str:
-    labels = {r["run_id"]: r["run_id"][:8] for r in c["runs"]}
+    arms = c["mode"] == "arms"
+    labels = {r["run_id"]: (r["run_id"] if arms else r["run_id"][:8]) for r in c["runs"]}
     ids = list(labels)
-    lines = ["runs:"]
-    lines += [f"  {labels[r['run_id']]}  tag={r['tag'] or '-'}  ended={r['ended_at'][:19]}" for r in c["runs"]]
+    col = max([len(x) for x in labels.values()] + [12]) + 2
+    if arms:
+        run = c["run"]
+        lines = [f"arms of run {run['run_id'][:8]} tag={run['tag'] or '-'} (scoring steps side by side):"]
+        lines += [f"  {labels[i]}" for i in ids]
+    else:
+        lines = ["runs:"]
+        lines += [f"  {labels[r['run_id']]}  tag={r['tag'] or '-'}  ended={r['ended_at'][:19]}"
+                  for r in c["runs"]]
+    if c["code_differs"]:
+        lines += ["", _code_warning(c)]
     best = c.get("best", {})
     names = list(dict.fromkeys(m for d in c["metrics"].values() for m in d))
-    lines += ["", "metrics" + ("  (* = best, comparable runs only)" if best else "") + ":"]
+    lines += ["", "metrics" + ("  (* = best, comparable only)" if best else "") + ":"]
     width = max([len(m) for m in names] + [6]) + 2
-    lines.append("  " + "metric".ljust(width) + "".join(labels[i].ljust(14) for i in ids))
+    lines.append("  " + "metric".ljust(width) + "".join(labels[i].ljust(col) for i in ids))
     for m in names:
         cells = [(_fmt_cell(c["metrics"][i][m]) + (" *" if best.get(m) == i else "")) if m in c["metrics"][i]
                  else "-" for i in ids]
-        lines.append("  " + m.ljust(width) + "".join(x.ljust(14) for x in cells))
-    lines += ["", "config diff:" + ("" if c["config_diff"] else " none")]
-    for path, values in c["config_diff"].items():
-        lines.append(f"  {path}: " + "  ".join(f"{labels[i]}={_fmt_cell(values[i])}" for i in ids))
+        lines.append("  " + m.ljust(width) + "".join(x.ljust(col) for x in cells))
+    if not arms:
+        differ = bool(c["config_diff"] or c["steps_only_in"] or c["steps_differ"])
+        lines += ["", "config diff:" + ("" if c["config_diff"] or c["steps_only_in"] else " none")]
+        for step, present in c["steps_only_in"].items():
+            lines.append(f"  step {step}: only in run {', '.join(labels[i] for i in present)}")
+        for path, values in c["config_diff"].items():
+            lines.append(f"  {path}: " + "  ".join(f"{labels[i]}={_fmt_cell(values[i])}" for i in ids))
+        if c["steps_differ"]:
+            lines += ["", "steps whose computation differs (cause):"]
+            lines += [f"  {s}: {cause}" for s, cause in c["steps_differ"].items()]
+        elif not differ:
+            lines += ["", "steps whose computation differs: none"]
     lines += ["", "hashes:"]
     for i in ids:
         h = c["hashes"][i]
         lines.append(f"  {labels[i]}  plan_hash={h['plan_hash'] or '-'}  rows_hash={h['rows_hash'] or '-'}"
+                     + (f"  holdout_hash={h['holdout_hash']}" if h.get("holdout_hash") else "")
                      + (f"  MIXED: {'; '.join(h['mixed'])}" if h["mixed"] else ""))
     lines += ["", f"verdict: {c['verdict']['status']} - {c['verdict']['reason']}"]
     return "\n".join(lines)
@@ -672,45 +786,76 @@ def _compare_sections(c: dict) -> tuple[list[dict], dict[str, str]]:
     names = list(dict.fromkeys(m for d in c["metrics"].values() for m in d))
     rows = [{"metric": m} | {label[i]: (_fmt_cell(c["metrics"][i][m]) + (" *" if best.get(m) == i else ""))
                              if m in c["metrics"][i] else "-" for i in label} for m in names]
+    arms = c["mode"] == "arms"
     diff = [{"key": p} | {label[i]: _fmt_cell(v[i]) for i in label} for p, v in c["config_diff"].items()]
+    diff += [{"key": f"step {s}"} | {label[i]: ("present" if i in present else "absent") for i in label}
+             for s, present in c["steps_only_in"].items()]
     hashes = [{"run": label[i], "plan_hash": c["hashes"][i]["plan_hash"] or "-",
                "rows_hash": c["hashes"][i]["rows_hash"] or "-",
+               "holdout_hash": c["hashes"][i].get("holdout_hash") or "-",
                "mixed": "; ".join(c["hashes"][i]["mixed"])} for i in label]
     v = c["verdict"]
+    unit = "arm" if arms else "run"
     sections = [
         {"heading": f"Verdict: {v['status']}", "note": v["reason"] + (
-            "" if best else " No run is named best."), "html": table(hashes)},
-        {"heading": "Metrics", "figure": metrics_figure({label[i]: c["metrics"][i] for i in label}),
-         "note": "Grouped by metric, one bar per run; count-like metrics are in the table only."
-                 + (" * marks the best value." if best else ""), "html": table(rows)},
-        {"heading": "Config differences", "note": "Only keys whose values differ between the runs.",
-         "html": table(diff) if diff else "<p class='note'>None: the runs share one config.</p>"},
+            "" if best else f" No {unit} is named best."), "html": table(hashes)},
     ]
+    if c["code_differs"]:
+        sections.append({"heading": "Code differs", "note": _code_warning(c)})
+    sections.append(
+        {"heading": "Metrics", "figure": metrics_figure({label[i]: c["metrics"][i] for i in label}),
+         "note": f"Grouped by metric, one bar per {unit}; count-like metrics are in the table only."
+                 + (" * marks the best value." if best else ""), "html": table(rows)})
+    if not arms:
+        causes = [{"step": s, "cause": cause} for s, cause in c["steps_differ"].items()]
+        sections += [
+            {"heading": "Config differences",
+             "note": "Only keys whose values differ between the runs: config, params, bind, pipeline.",
+             "html": table(diff) if diff else "<p class='note'>None: the runs share one config.</p>"},
+            {"heading": "Steps whose computation differs", "note": "Signature differs; the cause "
+             "is config, params/keys, inputs, or code when none of those explains it.",
+             "html": table(causes) if causes else "<p class='note'>None.</p>"},
+        ]
     sources = {}
     for i, name in label.items():
         sources[f"plan_hash [{name}]"] = c["hashes"][i]["plan_hash"] or "none"
         sources[f"rows_hash [{name}]"] = c["hashes"][i]["rows_hash"] or "none"
+        if c["hashes"][i].get("holdout_hash"):
+            sources[f"holdout_hash [{name}]"] = c["hashes"][i]["holdout_hash"]
     return sections, sources
 
 
 @app.command()
 def compare(
     pipeline: str = PIPELINE,
-    runs: str = typer.Option(..., "--runs", help="two or more run_id prefixes or tags, comma-separated"),
+    runs: str = typer.Option(..., "--runs", help="two or more run_id prefixes or tags, comma-separated; "
+                             "ONE run compares that run's scoring steps (branches) as arms"),
     out: Path = typer.Option(None, "--out", help="also write this comparison as an HTML page"),
     as_json: bool = typer.Option(False, "--json", help="machine-readable, keys below"),
     manifests_dir: Path = MANIFESTS,
 ) -> None:
-    """Metrics side by side, the config keys that differ, and whether the runs may
-    be compared at all (ADR-0013): `comparable` only if plan_hash AND rows_hash
-    match; `row identity unverified` if a rows_hash is missing; else `not
-    comparable`. When not `comparable` no run is named best. Exit code 0 in every
-    case: it reports, it does not gate. Reads manifests only.
+    """Metrics side by side, what differs, and whether they may be compared at all
+    (ADR-0013): `comparable` only if plan_hash AND rows_hash match (and holdout_hash,
+    where a run has one); `row identity unverified` if a hash is missing; else `not
+    comparable`. When not `comparable` nothing is named best. A metric of unknown
+    direction (not in the known higher/lower lists), with a NaN or missing value,
+    count-like, or tied at the top gets no best either. Exit code 0 in every case: it
+    reports, it does not gate. Reads manifests only.
 
-    --json: {"runs": [{"run_id","label","tag","ended_at"}], "metrics": {run_id:
-    {name: value}}, "config_diff": {"<step>.<key>": {run_id: value}}, "hashes":
-    {run_id: {"plan_hash","rows_hash","mixed"}}, "verdict": {"status","reason"},
-    "best": {metric: run_id} (only when comparable)}."""
+    Two or more runs: run-vs-run. ONE run (`--runs X`): within-run comparison, each
+    scoring step of that run (a step whose meta has a plan_hash and that logged
+    metrics: score_*, evaluate, ...) is a column, labelled by step name, under the same
+    hashes, verdict and best rules.
+
+    --json: {"mode": "runs"|"arms", "runs": [{"run_id","label","tag","ended_at"}]
+    (in arms mode run_id is the step name), "metrics": {run_id: {name: value}},
+    "config_diff": {"<step>.<key>" | "<step>.params.<key>" | "<step>.bind.<key>" |
+    "pipeline.<key>": {run_id: value}}, "steps_only_in": {step: [run_id]} (steps not
+    in every run), "steps_differ": {step: cause} (config | params/keys | inputs | code),
+    "code_differs": [step], "hashes": {run_id: {"plan_hash","rows_hash","holdout_hash",
+    "mixed"}}, "verdict": {"status","reason"}, "best": {metric: run_id} (only when
+    comparable), "run": {...} (arms mode only: the run), "page" (with --out)}. In arms
+    mode config_diff, steps_only_in and steps_differ are empty."""
     import json
 
     from mlpipe import compare as cmp
@@ -718,13 +863,20 @@ def compare(
 
     picked = _pick_runs(pipeline, manifests_dir, [s.strip() for s in runs.split(",") if s.strip()])
     picked = list({r.run_id: r for r in picked}.values())
-    if len(picked) < 2:
-        raise typer.BadParameter("compare needs two or more distinct runs", param_hint="--runs")
-    c = cmp.compare(picked)
+    if not picked:
+        raise typer.BadParameter("give one run (arms) or two or more runs", param_hint="--runs")
+    if len(picked) == 1:
+        try:
+            c = cmp.compare_arms(picked[0])
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--runs") from None
+        lede = f"run {picked[0].label}: " + ", ".join(r["label"] for r in c["runs"])
+    else:
+        c = cmp.compare(picked)
+        lede = f"{len(picked)} runs: " + ", ".join(r.label for r in picked)
     if out:
         sections, sources = _compare_sections(c)
-        write_report(out, f"Compare: {pipeline}", sections, sources,
-                     lede=f"{len(picked)} runs: " + ", ".join(r.label for r in picked))
+        write_report(out, f"Compare: {pipeline}", sections, sources, lede=lede)
     if as_json:
         typer.echo(json.dumps(c | ({"page": str(out)} if out else {}), indent=2, default=str))
     else:
@@ -747,7 +899,8 @@ def view(
 ) -> None:
     """Render every kind-tagged output of the chosen runs with the view registered
     for its kind (mlpipe.views), runs overlaid on one figure where that makes
-    sense. Kinds without a view are listed on the page, not drawn. The page lists
+    sense. Several outputs of one kind (e.g. one per branch) are overlaid in one view,
+    labelled by output key. Kinds without a view are listed on the page, not drawn. The page lists
     every artifact hash it read and, for several runs, the comparability verdict.
     Read-only: writes only the page."""
     from datetime import UTC, datetime
@@ -765,33 +918,44 @@ def view(
         raise typer.BadParameter(f"no store at {store_dir}", param_hint="--store-dir")
     store = LocalCasStore(store_dir)  # exists, so this creates nothing
 
-    groups: dict[tuple[str, str], dict[str, str]] = {}  # (key, kind) -> {run label: hash}
+    # kind -> [(output key, run, hash)]. Grouped by kind, not key: several outputs of
+    # one kind (branches' oof_preds_plain / oof_preds_clustered) are overlaid in one
+    # view, labelled by key, instead of drawn as separate sections.
+    groups: dict[str, list[tuple[str, object, str]]] = {}
     for run in picked:
         for rec in run.effective().values():
             for k, kind in (rec.get("kinds") or {}).items():
                 if k in rec["outputs"] and (not key or k in key):
-                    groups.setdefault((k, kind), {})[run.label] = rec["outputs"][k]
+                    groups.setdefault(kind, []).append((k, run, rec["outputs"][k]))
     if not groups:
         raise typer.BadParameter(
             "no kind-tagged outputs" + (f" matching {list(key)}" if key else "")
             + " in the chosen runs: kinds are tagged by steps with ctx.put(..., kind=...)")
 
     sections, sources, problems = [], {}, []
-    for (k, kind), hashes in groups.items():
+    for kind, items in groups.items():
+        keys = list(dict.fromkeys(k for k, _, _ in items))
+        name = ", ".join(keys)
         if kind not in VIEWS:
-            problems.append({"output": k, "kind": kind, "why": f"no view for kind {kind}"})
+            problems.append({"output": name, "kind": kind, "why": f"no view for kind {kind}"})
             continue
+        if len(keys) == 1:
+            labelled = {run.label: (k, h) for k, run, h in items}
+        elif len(picked) == 1:
+            labelled = {k: (k, h) for k, _, h in items}
+        else:
+            labelled = {f"{run.label} {k}": (k, h) for k, run, h in items}
         try:
-            frames = {label: store.load(h) for label, h in hashes.items()}
+            frames = {label: store.load(h) for label, (_, h) in labelled.items()}
             figures = VIEWS[kind](frames, color=color)
         except Exception as exc:  # noqa: BLE001  one bad artifact must not hide the others
-            problems.append({"output": k, "kind": kind, "why": f"{type(exc).__name__}: {exc}"})
+            problems.append({"output": name, "kind": kind, "why": f"{type(exc).__name__}: {exc}"})
             continue
-        for label, h in hashes.items():
+        for label, (k, h) in labelled.items():
             sources[f"{k} [{label}]"] = h
         for heading, fig in figures:
-            sections.append({"heading": f"{k}: {heading}", "figure": fig,
-                             "note": f"kind {kind}; runs: {', '.join(hashes)}"})
+            sections.append({"heading": f"{name}: {heading}", "figure": fig,
+                             "note": f"kind {kind}; drawn: {', '.join(labelled)}"})
 
     lede = f"{len(picked)} run(s): " + ", ".join(r.label for r in picked)
     if len(picked) > 1:
@@ -799,7 +963,8 @@ def view(
         v = c["verdict"]
         lede += f". Comparability: {v['status']} - {v['reason']}"
         rows = [{"run": r.label, "plan_hash": c["hashes"][r.run_id]["plan_hash"] or "-",
-                 "rows_hash": c["hashes"][r.run_id]["rows_hash"] or "-"} for r in picked]
+                 "rows_hash": c["hashes"][r.run_id]["rows_hash"] or "-",
+                 "holdout_hash": c["hashes"][r.run_id]["holdout_hash"] or "-"} for r in picked]
         sections.insert(0, {"heading": f"Comparability: {v['status']}", "note": v["reason"], "html": table(rows)})
         for r in picked:
             sources[f"plan_hash [{r.label}]"] = c["hashes"][r.run_id]["plan_hash"] or "none"

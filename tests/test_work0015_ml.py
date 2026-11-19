@@ -28,14 +28,11 @@ from mlpipe.core.store import LocalCasStore
 from mlpipe.examples.numerai.evaluate import EvaluateStep
 from mlpipe.examples.titanic.pipeline import DEFAULT_CONFIG as TITANIC_CONFIG
 from mlpipe.examples.titanic.pipeline import build_steps as titanic_steps
+from mlpipe.steps import identity
 from mlpipe.steps.charts import higher_is_better
 from mlpipe.steps.cvplan import CVConfig, CVPlanStep, build_plan, check_folds
-from mlpipe.steps.groupcv import (
-    GroupKFoldConfig,
-    GroupKFoldStep,
-    build_group_plan,
-    rows_hash,
-)
+from mlpipe.steps.groupcv import GroupKFoldConfig, GroupKFoldStep, build_group_plan
+from mlpipe.steps.identity import sequence_hash
 from mlpipe.steps.ingest_file import sha256_file
 from mlpipe.steps.predict import PredictStep
 from mlpipe.steps.tabular_eval import TabularEvalStep
@@ -44,11 +41,30 @@ from mlpipe.steps.train import HISTORY_SCHEMA, IMPORTANCE_SCHEMA, TrainStep
 # ------------------------------------------------------------------ C10 rows_hash
 
 
-def test_work0015_rows_hash_is_a_stable_string_encoding():
-    expected = hashlib.sha256(b'["1","2","3"]').hexdigest()  # same in any process
-    assert rows_hash(pl.Series([1, 2, 3], dtype=pl.Int64)) == expected
-    assert rows_hash(pl.Series([1, 2, 3], dtype=pl.Int32)) == expected  # dtype-free
-    assert rows_hash(pl.Series([1, 3, 2])) != expected  # row order counts
+def test_work0015_sequence_hash_is_a_stable_length_prefixed_encoding():
+    def sha(b):
+        return hashlib.sha256(b)
+
+    lengths = np.array([1, 1, 1], dtype="<i8").tobytes()
+    expected = sha(sha(lengths).digest() + sha(b"123").digest()).hexdigest()  # any process
+    assert sequence_hash(pl.Series([1, 2, 3], dtype=pl.Int64)) == expected
+    assert sequence_hash(pl.Series([1, 2, 3], dtype=pl.Int32)) == expected  # dtype-free
+    assert sequence_hash(pl.Series([1, 3, 2])) != expected  # row order counts
+    assert sequence_hash(pl.Series(["12", "3"])) != sequence_hash(pl.Series(["1", "23"]))
+    # null and NaN: deterministic, and neither collides with an empty or a "NaN" string
+    with_null = pl.Series([1.0, None, float("nan")])
+    assert sequence_hash(with_null) == sequence_hash(with_null.clone())
+    assert sequence_hash(pl.Series(["a", None])) != sequence_hash(pl.Series(["a", ""]))
+    assert sequence_hash(pl.Series([float("nan")])) == sequence_hash(pl.Series(["NaN"]))
+    assert sequence_hash(pl.Series([], dtype=pl.Utf8)) == sha(
+        sha(b"").digest() + sha(b"").digest()).hexdigest()
+
+
+def test_work0015_sequence_hash_does_not_depend_on_slicing(monkeypatch):
+    values = pl.Series([f"r{i}" for i in range(1000)]).set(pl.Series([False] * 999 + [True]), None)
+    whole = sequence_hash(values)
+    monkeypatch.setattr(identity, "CHUNK", 7)
+    assert sequence_hash(values) == whole
 
 
 def test_work0015_group_kfold_row_dropped_inside_a_group():
@@ -58,26 +74,27 @@ def test_work0015_group_kfold_row_dropped_inside_a_group():
     dropped = groups.filter(pl.arange(0, 30, eager=True) != 4)  # c1 keeps two rows
     less = build_group_plan(dropped, dropped.len(), cfg)
     assert less.plan_hash == full.plan_hash  # same groups, same config
-    assert less.meta["rows_hash"] != full.meta["rows_hash"]
+    assert less.meta["split_rows_hash"] != full.meta["split_rows_hash"]
 
 
-def test_work0015_rows_hash_none_without_id_or_group_and_id_takes_precedence():
+def test_work0015_split_rows_hash_none_without_id_or_group_and_id_takes_precedence():
     cfg = GroupKFoldConfig(n_folds=5)
-    assert build_group_plan(None, 50, cfg).meta["rows_hash"] is None
+    assert build_group_plan(None, 50, cfg).meta["split_rows_hash"] is None
     ids = pl.Series("id", range(50))
     with_ids = build_group_plan(None, 50, GroupKFoldConfig(n_folds=5, id_column="id"), ids)
-    assert with_ids.meta["rows_hash"] == rows_hash(ids)
+    assert with_ids.meta["split_rows_hash"] == sequence_hash(ids)
     assert with_ids.plan_hash == build_group_plan(None, 50, cfg).plan_hash  # id_column not in it
 
     eras = pl.Series("era", [f"e{i // 5:02d}" for i in range(50)])
     by_era = build_plan(eras, CVConfig(n_folds=2, purge_eras=0, embargo_eras=0))
     by_id = build_plan(eras, CVConfig(n_folds=2, purge_eras=0, embargo_eras=0, id_column="id"), ids)
-    assert by_era.meta["rows_hash"] == rows_hash(eras)
-    assert by_id.meta["rows_hash"] == rows_hash(ids)
+    assert by_era.meta["split_rows_hash"] == sequence_hash(eras)
+    assert by_id.meta["split_rows_hash"] == sequence_hash(ids)
     assert by_id.plan_hash == by_era.plan_hash
+    assert by_era.meta["n_rows"] == with_ids.meta["n_rows"] == 50
 
 
-def test_work0015_rows_hash_ignores_feature_columns(tmp_path):
+def test_work0015_split_rows_hash_ignores_feature_columns(tmp_path):
     store = LocalCasStore(tmp_path / "store")
     config = {"cvplan": {"n_folds": 3, "group_column": "g"}}
     rows_hashes = []
@@ -87,7 +104,8 @@ def test_work0015_rows_hash_ignores_feature_columns(tmp_path):
         seeds = [store.save(df, "feature_table", ext="parquet")]
         (m,) = Pipeline([GroupKFoldStep()], store, tmp_path / f"m{seed}", config).run(
             seeds=seeds)["manifests"]
-        rows_hashes.append(m["meta"]["rows_hash"])
+        assert "rows_hash" not in m["meta"]  # a split vouches for no scored rows
+        rows_hashes.append(m["meta"]["split_rows_hash"])
     assert rows_hashes[0] == rows_hashes[1] is not None
 
 
@@ -117,14 +135,17 @@ def test_work0015_titanic_clean_seed_moves_rows_hash_not_plan_hash(titanic_cfg, 
         by_step = {m["step"]: m for m in result["manifests"]}
         report = store.load(result["artifacts"]["eval_report"].content_hash)
         bundle = store.load(result["artifacts"]["model_bundle"].content_hash)
-        rh = by_step["cvplan"]["meta"]["rows_hash"]
-        assert rh is not None
-        assert report["rows_hash"] == bundle["rows_hash"] == rh
-        for step in ("train", "evaluate", "register"):
+        split = by_step["cvplan"]["meta"]["split_rows_hash"]
+        assert split is not None and by_step["train"]["meta"]["split_rows_hash"] == split
+        rh, hh = report["rows_hash"], report["holdout_hash"]
+        assert None not in (rh, hh) and rh != split
+        assert (bundle["rows_hash"], bundle["holdout_hash"]) == (rh, hh)
+        for step in ("evaluate", "register"):
             assert by_step[step]["meta"]["rows_hash"] == rh
-        runs[seed] = (by_step["cvplan"]["meta"]["plan_hash"], rh)
+            assert by_step[step]["meta"]["holdout_hash"] == hh
+        runs[seed] = (by_step["cvplan"]["meta"]["plan_hash"], split, rh, hh)
     assert runs[0][0] == runs[1][0]  # same plan hash ...
-    assert runs[0][1] != runs[1][1]  # ... different rows
+    assert all(runs[0][i] != runs[1][i] for i in (1, 2, 3))  # ... different rows
 
 
 def test_work0015_titanic_id_column_survives_into_feature_table(titanic_cfg, tmp_path):
@@ -218,11 +239,11 @@ def test_work0015_purged_rows_stay_nan_without_raising(host, tmp_path):
     """Rows no fold validates are not a backend failure: they stay NaN in the OOF."""
     df = table(40)
     plan = FoldPlan(folds=[(np.arange(0, 10), np.arange(20, 30)), (np.arange(30, 40), np.arange(0, 10))],
-                    plan_hash="h")  # pickled before rows_hash: read with .get
+                    plan_hash="h")  # pickled before split_rows_hash: read with .get
     store, result = train_run(tmp_path, df, plan)
     oof = store.load(result["artifacts"]["oof_preds"].content_hash)["prediction"].to_numpy()
     assert np.isnan(oof).sum() == 20
-    assert result["manifests"][0]["meta"]["rows_hash"] is None
+    assert result["manifests"][0]["meta"]["split_rows_hash"] is None
 
 
 def seed_eval(store, model, oof, plan, validation):

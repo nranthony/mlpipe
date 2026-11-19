@@ -204,9 +204,14 @@ class Step(ABC):
 
     def params(self) -> dict[str, Any]:
         """Constructor state, which changes behaviour as surely as code does, so it
-        is in the signature. Name and keys are hashed on their own."""
+        is in the signature. Name and keys are hashed on their own.
+
+        An attribute whose name starts with `_` is left out: state that is not
+        behaviour (a client, a cache, a handle) goes in a private attribute. A
+        `pathlib.Path` enters as its string; anything else that cannot be rendered
+        faithfully raises when the signature is computed."""
         return {k: v for k, v in vars(self).items()
-                if k not in ("name", "key_map") and v is not None}
+                if k not in ("name", "key_map") and not k.startswith("_") and v is not None}
 
     def code_deps(self, cfg: dict[str, Any]) -> list[str]:
         """Module names this step resolves at runtime rather than importing, e.g.

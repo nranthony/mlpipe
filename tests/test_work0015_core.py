@@ -481,9 +481,12 @@ def test_work0015_function_param_body_edit_moves_code_hash(tmp_path, monkeypatch
         def run(self, ctx):
             raise NotImplementedError
 
-    before = code_hash(Shaped(hooks.shape))
+    nested = ([hooks.shape], {"fns": {"a": hooks.shape}}, (1, [hooks.shape]))
+    before = [code_hash(Shaped(fn)) for fn in (hooks.shape, *nested)]
     (pkg / "hooks.py").write_text("def shape(x):\n    return x * 2\n")
-    assert code_hash(Shaped(hooks.shape)) != before
+    after = [code_hash(Shaped(fn)) for fn in (hooks.shape, *nested)]
+    # a function inside a list or dict param is named in the signature: its body counts too
+    assert all(b != a for b, a in zip(before, after, strict=True))
     sys.modules.pop("hookpkg0015.hooks", None)
     sys.modules.pop("hookpkg0015", None)
 
@@ -497,3 +500,72 @@ def test_work0015_unbuilt_branch_defaults_are_not_typos(tmp_path):
     assert "train_plain" in one.output and "train_clustered" not in one.output
     typo = CliRunner().invoke(app, ["run", *args, "--set", "train_plian.target=spend"])
     assert typo.exit_code != 0
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+class Held(Step):
+    """A host step holding a path (a setting) and a client (state, not behaviour)."""
+
+    name, inputs, outputs = "held", [], ["out"]
+
+    def __init__(self, root, client=None) -> None:
+        self.root = root
+        self._client = client
+
+    def run(self, ctx):
+        return StepResult(outputs={"out": ctx.put({"root": str(self.root)}, "out", ext="json")})
+
+
+def test_work0015_private_attributes_skipped_and_paths_render_as_text():
+    sig = step_signature(Held(Path("data/raw")), {}, {})
+    assert Held(Path("data/raw")).params() == {"root": Path("data/raw")}
+    assert step_signature(Held(Path("data/raw"), client=object()), {}, {}) == sig
+    assert step_signature(Held("data/raw"), {}, {}) == sig  # the path's text is the setting
+    assert step_signature(Held(Path("data/other")), {}, {}) != sig
+    assert step_signature(Held([Path("a"), {"b": Path("c")}]), {}, {})  # nested too
+    with pytest.raises(TypeError, match="held.root"):
+        step_signature(Held(object()), {}, {})
+
+
+def test_work0015_torn_line_without_newline_does_not_swallow_the_next(tmp_path):
+    log = ManifestLog(tmp_path)
+    log.write(_record(sig="a"))
+    assert [m["signature"] for m in log.entries()] == ["a"]
+    with log.index.open("a") as f:
+        f.write('{"step": "torn", "sig')  # killed mid-line: no newline
+    log.write(_record(sig="b"))
+    for reader in (log, ManifestLog(tmp_path)):  # the same instance and a fresh one
+        with pytest.warns(UserWarning, match="unparsable"):
+            assert [m["signature"] for m in reader.entries()][-1] == "b"
+        assert reader.find_cached("b") is not None
+
+
+def test_work0015_manifest_records_params_bind_and_pipeline(tmp_path):
+    config = {"pipeline": {"k": 2}}
+    steps = [MakeData(), Scale(3).bound("scale3", {"raw_table": "raw_table", "scaled": "s3"})]
+    first = _pipe(tmp_path, steps, config).run()
+    again = _pipe(tmp_path, steps, config).run()
+    for result, status in ((first, "success"), (again, "cached")):
+        by_step = {m["step"]: m for m in result["manifests"]}
+        assert by_step["scale3"]["status"] == status
+        assert by_step["scale3"]["params"] == {"factor": 3}
+        assert by_step["scale3"]["bind"] == {"raw_table": "raw_table", "scaled": "s3"}
+        assert by_step["scale3"]["pipeline"] == {"k": 2}
+        assert (by_step["make_data"]["params"], by_step["make_data"]["bind"]) == ({}, {})
+    plain = _pipe(tmp_path / "p", [MakeData()]).run()["manifests"][0]
+    assert plain["pipeline"] == {}
+
+
+def test_work0015_module_path_does_not_put_the_cwd_first(host_cwd):
+    sys.path[:] = [p for p in sys.path if p not in ("", ".", str(host_cwd))]
+    result = CliRunner().invoke(app, ["run", "--pipeline", "w15host.exp"])
+    assert result.exit_code == 0, result.output
+    assert sys.path[-1] == str(host_cwd) and sys.path[0] != str(host_cwd)
+
+
+def test_work0015_branch_refuses_a_read_before_its_producer():
+    with pytest.raises(ValueError, match=r"'summarize' reads 'raw_table'.*'make_data'"):
+        branch([Summarize(), MakeData()], "a")
+    assert [s.name for s in branch([MakeData(), Summarize()], "a")] == ["make_data_a", "summarize_a"]

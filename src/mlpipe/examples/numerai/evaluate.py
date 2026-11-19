@@ -29,6 +29,7 @@ from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.examples.numerai.eval_metrics import feature_exposure, summarize
 from mlpipe.steps.cvplan import era_order
 from mlpipe.steps.guards import check_predictions
+from mlpipe.steps.identity import holdout_hash, scored_rows_hash
 
 RANK_PEARSON = "mlpipe.examples.numerai.eval_metrics:era_scores"
 
@@ -87,6 +88,7 @@ class EvaluateStep(Step):
         era_scores = load_scorer(cfg.scorer)
         oof = ctx.get("oof_preds")
         plan = ctx.get("fold_plan")
+        rows_hash = scored_rows_hash(plan, oof)  # first: refuses another table's plan
         features_lf = ctx.get_lazy("feature_table")
         feature_cols = [
             c for c in features_lf.collect_schema().names() if c.startswith("feature_")
@@ -122,7 +124,9 @@ class EvaluateStep(Step):
         report = {
             "metrics": summary,
             "plan_hash": plan.plan_hash,
-            "rows_hash": plan.meta.get("rows_hash"),  # .get: plans pickled before it
+            # what was scored (ADR-0013): the OOF rows, and the holdout rows kept
+            "rows_hash": rows_hash,
+            "holdout_hash": holdout_hash(validation, cfg.target, "era"),
             "target": cfg.target,
             "scorer": cfg.scorer,
             "val_skipped_eras": val_eras[:skip],
@@ -145,5 +149,6 @@ class EvaluateStep(Step):
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
         ctx.log_meta("rows_hash", report["rows_hash"])
+        ctx.log_meta("holdout_hash", report["holdout_hash"])
         ctx.log_meta("scorer", cfg.scorer)
         return StepResult(outputs=outs)

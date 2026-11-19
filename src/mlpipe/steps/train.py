@@ -143,6 +143,9 @@ class TrainStep(Step):
             ),
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
-        ctx.log_meta("rows_hash", plan.meta.get("rows_hash"))  # .get: plans pickled before it
+        # the split's key sequence; `rows_hash` belongs to the steps that score (ADR-0013).
+        # Read inline, not via steps.identity, so train's code closure stays as it was.
+        ctx.log_meta("split_rows_hash",
+                     plan.meta.get("split_rows_hash", plan.meta.get("rows_hash")))
         ctx.log_meta("model", cfg.model.model_dump())
         return StepResult(outputs=outs)

@@ -31,8 +31,9 @@ MAX_MATRIX = 300  # heatmap side, in cells
 MAX_CATEGORIES = 20
 
 # Metric names that are counts or bookkeeping, not scores: bars of them dwarf the
-# real metrics, and "best" is meaningless for them.
-NON_SCORE = re.compile(r"^(n_.*|best_iteration.*|final_iteration.*)$")
+# real metrics, and "best" is meaningless for them. Matched by `_`/`.`/`@` token, not
+# only at the start, so `val_n_eras` and `step.n_rows` are caught. Use `.search`.
+NON_SCORE = re.compile(r"(^|[._@])(n|best_iteration|final_iteration)(?=[._@]|$)")
 
 Figure = Any
 Sections = list[tuple[str, Figure]]
@@ -104,7 +105,10 @@ def _roc(y: np.ndarray, p: np.ndarray):
 def _binned(arrays: list[np.ndarray], bins: int = 40):
     """Histogram counts on shared edges, so overlays line up and the page holds
     `bins` numbers per run, not every residual."""
-    lo, hi = min(a.min() for a in arrays), max(a.max() for a in arrays)
+    filled = [a for a in arrays if len(a)]
+    if not filled:  # min() of nothing would be a bare crash; the page lists the reason
+        raise ValueError("nothing to bin: no finite values")
+    lo, hi = min(a.min() for a in filled), max(a.max() for a in filled)
     edges = np.linspace(lo, hi if hi > lo else lo + 1.0, bins + 1)
     centers = (edges[:-1] + edges[1:]) / 2
     return centers, [np.histogram(a, bins=edges)[0] for a in arrays]
@@ -114,6 +118,14 @@ def predictions_view(frames: dict[str, pl.DataFrame], **opts) -> Sections:
     import plotly.graph_objects as go
 
     data = {label: _pairs(df) for label, df in frames.items()}
+    empty = [label for label, (p, _) in data.items() if len(p) == 0]  # all-NaN predictions
+    if len(empty) == len(data):
+        raise ValueError(f"no finite predictions in {empty}: nothing to draw")
+    if empty:
+        data = {label: pair for label, pair in data.items() if label not in empty}
+        sections = predictions_view({label: frames[label] for label in data}, **opts)
+        head, fig = sections[0]
+        return [(f"{head} (not drawn, no finite predictions: {empty})", fig), *sections[1:]]
     ys = [y for _, y in data.values() if y is not None]
     binary = len(ys) == len(data) and all(len(y) and np.isin(y, (0, 1)).all() for y in ys)
     if binary:
@@ -262,15 +274,16 @@ def embedding_view(frames: dict[str, pl.DataFrame], color: str | None = None, **
             df, x = df[idx], x[idx]
         xy, var = pca2(x)
         fig, heading = go.Figure(), f"Embedding PCA: {label}"
-        if color and color not in df.columns:
-            heading += f" (no column {color!r}: uncoloured)"
-            color = None
-        series = df[color] if color else None
+        col = color  # loop-local: one run lacking the column must not uncolour the next
+        if col and col not in df.columns:
+            heading += f" (no column {col!r}: uncoloured)"
+            col = None
+        series = df[col] if col else None
         if series is not None and series.dtype.is_numeric() and series.n_unique() > MAX_CATEGORIES:
             fig.add_trace(go.Scattergl(x=xy[:, 0], y=xy[:, 1], mode="markers", name=label,
                                        marker={"color": series.to_numpy(), "colorscale": "Viridis",
                                                "size": 4, "opacity": 0.7, "showscale": True,
-                                               "colorbar": {"title": color}}))
+                                               "colorbar": {"title": col}}))
         elif series is not None:
             names = series.cast(pl.Utf8).fill_null("null").to_numpy()
             uniq, cnt = np.unique(names, return_counts=True)
@@ -423,10 +436,13 @@ def matrix_view(frames: dict[str, Any], **opts) -> Sections:
     for label, obj in frames.items():
         z, rows, cols = _matrix_of(obj)
         ri, ci = _thin(np.arange(z.shape[0]), MAX_MATRIX), _thin(np.arange(z.shape[1]), MAX_MATRIX)
+        diverging = bool((z < 0).any())
+        # zmid=0 keeps white at zero: otherwise the scale centres on the data midpoint
+        # and a positive value can read as negative
         fig = go.Figure(go.Heatmap(
             z=z[np.ix_(ri, ci)], x=[cols[i] for i in ci],
             y=[rows[i] for i in ri] if rows else [str(i) for i in ri],
-            colorscale="RdBu_r" if (z < 0).any() else "Blues"))
+            colorscale="RdBu_r" if diverging else "Blues", **({"zmid": 0} if diverging else {})))
         fig.update_layout(yaxis_autorange="reversed", xaxis_type="category", yaxis_type="category",
                           height=600)
         note = "" if (len(ri), len(ci)) == z.shape else f" (every nth of {z.shape[0]} x {z.shape[1]})"
@@ -442,7 +458,7 @@ def metrics_figure(by_run: dict[str, dict[str, float]]) -> Figure:
     (NON_SCORE) are left out: they are in the table, and would flatten the rest."""
     import plotly.graph_objects as go
 
-    names = [m for m in dict.fromkeys(k for d in by_run.values() for k in d) if not NON_SCORE.match(m)]
+    names = [m for m in dict.fromkeys(k for d in by_run.values() for k in d) if not NON_SCORE.search(m)]
     fig = go.Figure()
     for i, (label, d) in enumerate(by_run.items()):
         fig.add_trace(go.Bar(x=names, y=[d.get(m) for m in names], name=label, marker_color=_color(i)))

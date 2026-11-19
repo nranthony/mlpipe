@@ -19,7 +19,7 @@ import hashlib
 import importlib.util
 import inspect
 import json
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 # Module prefixes whose source counts as step behaviour. mlpipe.core is
@@ -54,6 +54,8 @@ def _param(value: Any, where: str) -> Any:
     a param silently left out of the hash would be a stale cache hit."""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
+    if isinstance(value, PurePath):  # a host step's data path: its text is the setting
+        return str(value)
     if isinstance(value, (list, tuple)):
         return [_param(v, where) for v in value]
     if isinstance(value, dict):
@@ -62,6 +64,24 @@ def _param(value: Any, where: str) -> Any:
         return f"{value.__module__}:{value.__qualname__}"
     raise TypeError(f"step parameter {where} = {value!r} cannot enter the signature: "
                     "use scalars, lists, dicts or module-level functions")
+
+
+def render_params(step: Any) -> dict[str, Any]:
+    """The step's constructor parameters exactly as they enter its signature (and
+    its manifest record)."""
+    return {k: _param(v, f"{step.name}.{k}") for k, v in step.params().items()}
+
+
+def _functions(value: Any) -> list[Any]:
+    """Every function inside a param, over the structure `_param` walks: one
+    nested in a list or dict is named in the signature, so its source is hashed too."""
+    if inspect.isfunction(value):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [f for v in value for f in _functions(v)]
+    if isinstance(value, dict):
+        return [f for v in value.values() for f in _functions(v)]
+    return []
 
 
 def config_subtree(config: Any, step_name: str) -> dict[str, Any]:
@@ -158,7 +178,7 @@ def code_modules(step: Any, config: Any = None) -> dict[str, Path]:
     # package as first-party, so the host helpers it imports are hashed too.
     # A function passed to the constructor is behaviour too: its name is in the
     # params, and its module's source is hashed here so an edit to its body counts.
-    hooks = [v.__module__ for v in step.params().values() if inspect.isfunction(v)]
+    hooks = [f.__module__ for f in _functions(list(step.params().values()))]
     for dep in (*step.code_deps(config_subtree(config, step.name)), *hooks):
         _closure(found, [dep], (*_first_party(dep), *roots))
     return found
@@ -187,7 +207,7 @@ def step_signature(step: Any, input_hashes: dict[str, str], config: Any) -> str:
         "inputs": {k: input_hashes[k] for k in sorted(input_hashes)},  # logical keys
     }
     # Only when present, so a step with no instance state keeps its signature.
-    params = {k: _param(v, f"{step.name}.{k}") for k, v in step.params().items()}
+    params = render_params(step)
     if params:
         payload["params"] = params
     if step.key_map:

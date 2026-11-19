@@ -53,6 +53,7 @@ class RegisterStep(Step):
             "plan_hash": report["plan_hash"],
             # .get: a report written before ADR-0013 has none (row identity unverified)
             "rows_hash": report.get("rows_hash"),
+            "holdout_hash": report.get("holdout_hash"),
             "target": report["target"],
             "metrics": report["metrics"],
         }
@@ -62,6 +63,8 @@ class RegisterStep(Step):
             bundle["recipe"] = ctx.get(self.recipe)
         art = ctx.put(bundle, "model_bundle", ext="json", kind=kinds.REPORT)
         ctx.log_meta("bundle", {"name": cfg.model_name, "plan_hash": report["plan_hash"],
-                                "rows_hash": bundle["rows_hash"]})
+                                "rows_hash": bundle["rows_hash"],
+                                "holdout_hash": bundle["holdout_hash"]})
         ctx.log_meta("rows_hash", bundle["rows_hash"])
+        ctx.log_meta("holdout_hash", bundle["holdout_hash"])
         return StepResult(outputs={"model_bundle": art})

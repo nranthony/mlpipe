@@ -67,11 +67,18 @@ class ManifestLog:
         path = self.root / f"{record['step']}_{record['manifest_id']}.json"
         path.write_text(json.dumps(record, indent=2, sort_keys=True))
         line = json.dumps(record, sort_keys=True) + "\n"
-        with self.index.open("a") as f:
+        with self.index.open("a+b") as f:
             # concurrent writers (parallel trials, two agents) must not interleave
             fcntl.flock(f, fcntl.LOCK_EX)
             try:
-                f.write(line)
+                # A writer killed mid-line leaves no newline; appending straight
+                # after it would merge this record into the torn one and lose both.
+                size = f.seek(0, os.SEEK_END)
+                if size:
+                    f.seek(size - 1)
+                    if f.read(1) != b"\n":
+                        line = "\n" + line
+                f.write(line.encode())
                 f.flush()
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)

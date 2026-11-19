@@ -15,22 +15,40 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-# metrics where larger is better; everything else (losses, errors) is minimized
-HIGHER_IS_BETTER = ("auc", "ndcg", "map", "average_precision", "accuracy", "corr", "r2")
+# Metric direction is three-valued: a name on neither list is UNKNOWN, not "lower
+# is better" (a minimised sharpe picked the wrong run). Callers that must name a
+# best value use `metric_direction` and skip the unknowns.
+HIGHER_IS_BETTER = ("auc", "ndcg", "map", "average_precision", "accuracy", "corr", "r2",
+                    "sharpe", "sortino", "precision", "recall", "f1", "mcc", "spearman", "pearson")
+LOWER_IS_BETTER = ("rmse", "mae", "mse", "mape", "smape", "rmsle", "log_loss", "logloss", "mlogloss",
+                   "brier", "loss", "error", "drawdown", "exposure", "l1", "l2")
 
 PALETTE = ["#2a6fdb", "#e0663a", "#2e9e6a", "#9b59b6", "#c49a00", "#5a6b7d", "#d6457a"]
 
 
-def higher_is_better(metric: str) -> bool:
-    """Match whole `_`/`@`-separated tokens, never substrings: `mape` contains
-    `map` but is an error to minimise. A multi-token name (`average_precision`)
-    matches as a contiguous run, so `valid_average_precision@10` is maximised."""
-    tokens = re.split(r"[_@]", metric.lower())
-    for good in HIGHER_IS_BETTER:
-        want = good.split("_")
+def _has_run(tokens: list[str], names: tuple[str, ...]) -> bool:
+    for name in names:
+        want = name.split("_")
         if any(tokens[i : i + len(want)] == want for i in range(len(tokens))):
             return True
     return False
+
+
+def metric_direction(metric: str) -> bool | None:
+    """True: larger is better; False: smaller is better; None: unknown (also when
+    a name matches both lists). Match whole `_`/`@`-separated tokens, never
+    substrings: `mape` contains `map` but is an error to minimise. A multi-token
+    name (`average_precision`) matches as a contiguous run, so
+    `valid_average_precision@10` is maximised."""
+    tokens = re.split(r"[_@]", metric.lower())
+    up, down = _has_run(tokens, HIGHER_IS_BETTER), _has_run(tokens, LOWER_IS_BETTER)
+    return None if up == down else up
+
+
+def higher_is_better(metric: str) -> bool:
+    """Boolean form for curve summaries: unknown names read as lower-is-better,
+    as they always did here. Use `metric_direction` where unknown must stay unknown."""
+    return metric_direction(metric) is True
 
 
 def page(title: str, sections: list[tuple[str, Any]], facts: dict[str, Any] | None = None) -> str:

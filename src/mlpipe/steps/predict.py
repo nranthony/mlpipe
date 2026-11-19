@@ -97,4 +97,5 @@ class PredictStep(Step):
         ctx.log_meta("model_name", bundle.get("model_name"))
         ctx.log_meta("plan_hash", bundle.get("plan_hash"))
         ctx.log_meta("rows_hash", bundle.get("rows_hash"))
+        ctx.log_meta("holdout_hash", bundle.get("holdout_hash"))
         return StepResult(outputs={"predictions": art})

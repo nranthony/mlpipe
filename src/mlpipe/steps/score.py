@@ -5,6 +5,9 @@ compared the same way (C13).
 
 The plan is an input for its identity only: `plan_hash` and `rows_hash` travel
 in the report, so two scores are comparable exactly when both match (ADR-0013).
+`rows_hash` covers the plan's split identity and the scored table's own columns
+(all but `prediction`, see `steps.identity`); a table of another row count than
+the plan's is refused.
 Rows with a NaN prediction are rows no fold validated (a purged plan) and are
 dropped, as everywhere else in `tabular_metrics`.
 
@@ -20,6 +23,7 @@ import polars as pl
 from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
+from mlpipe.steps.identity import scored_rows_hash
 from mlpipe.steps.tabular_metrics import TASKS
 
 
@@ -36,15 +40,6 @@ def target_column(preds: pl.DataFrame) -> str | None:
     return after[0] if after else None
 
 
-def check_plan_fits(plan, n_rows: int) -> None:
-    """A plan whose indices run past the table describes some other table: its
-    hashes would vouch for rows this score never saw."""
-    top = max((int(va.max()) for _, va in plan.folds if len(va)), default=-1)
-    if top >= n_rows:
-        raise ValueError(f"fold plan indexes row {top} but the predictions table has "
-                         f"{n_rows} rows: it is not this table's plan")
-
-
 class ScoreStep(Step):
     name = "score"
     inputs = ["predictions", "fold_plan"]
@@ -59,7 +54,7 @@ class ScoreStep(Step):
         if target is None or target not in preds.columns:
             raise ValueError(f"score {self.name!r}: no target column {target!r} in "
                              f"{preds.columns}; set {self.name}.target")
-        check_plan_fits(plan, preds.height)
+        rows_hash = scored_rows_hash(plan, preds)  # refuses another table's plan
 
         metrics = TASKS[cfg.task](preds[target].to_numpy(), preds["prediction"].to_numpy())
         for name, value in metrics.items():
@@ -67,12 +62,12 @@ class ScoreStep(Step):
         report = {
             "metrics": metrics,
             "plan_hash": plan.plan_hash,
-            "rows_hash": plan.meta.get("rows_hash"),  # .get: plans pickled before it
+            "rows_hash": rows_hash,
             "task": cfg.task,
             "target": target,
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
-        ctx.log_meta("rows_hash", report["rows_hash"])
+        ctx.log_meta("rows_hash", rows_hash)
         return StepResult(outputs={
             "score_report": ctx.put(report, "score_report", ext="json", kind=kinds.METRICS),
         })

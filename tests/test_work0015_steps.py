@@ -21,9 +21,12 @@ from mlpipe.steps.cluster import ClusterStep
 from mlpipe.steps.demo_tabular import customers
 from mlpipe.steps.embed import EmbedStep
 from mlpipe.steps.explain import ExplainStep
-from mlpipe.steps.groupcv import GroupKFoldConfig, build_group_plan
+from mlpipe.steps.groupcv import GroupKFoldConfig, GroupKFoldStep, build_group_plan
+from mlpipe.steps.identity import holdout_hash, scored_rows_hash
 from mlpipe.steps.score import ScoreStep
+from mlpipe.steps.tabular_eval import TabularEvalStep
 from mlpipe.steps.tabular_metrics import regression_metrics
+from mlpipe.steps.train import HISTORY_SCHEMA, IMPORTANCE_SCHEMA, TrainStep
 
 # --------------------------------------------------------------------------- helpers
 
@@ -90,7 +93,8 @@ def test_work0015_score_reports_metrics_and_plan_identity(tmp_path):
     keep = ~np.isnan(pred)
     assert report["metrics"] == pytest.approx(regression_metrics(y[keep], pred[keep]))
     assert report["metrics"]["n_rows"] == 38
-    assert (report["plan_hash"], report["rows_hash"]) == (plan.plan_hash, plan.meta["rows_hash"])
+    assert (report["plan_hash"], report["rows_hash"]) == (plan.plan_hash,
+                                                          scored_rows_hash(plan, _preds(pred, y)))
     assert (report["task"], report["target"]) == ("regression", "y")  # target: after `prediction`
     m = _manifest(result, "score")
     assert m["kinds"] == {"score_report": kinds.METRICS}
@@ -107,6 +111,33 @@ def test_work0015_score_needs_a_target_and_a_plan_that_fits(tmp_path):
         _run(tmp_path / "b", [ScoreStep()],
              {"predictions": (_preds([0.1] * 4, [0.0] * 4), "parquet"),
               "fold_plan": (_plan(10), "joblib")})
+    # every index fits, but the plan was built over fewer rows: still not its plan
+    with pytest.raises(ValueError, match="built over 4 rows .* has 6"):
+        _run(tmp_path / "c", [ScoreStep()],
+             {"predictions": (_preds([0.1] * 6, [0.0] * 6), "parquet"),
+              "fold_plan": (_plan(4), "joblib")})
+
+
+def test_work0015_rows_hash_covers_the_scored_values_not_the_predictions():
+    plan = _plan(4)
+    base = _preds([0.1, 0.2, 0.3, 0.4], [1.0, 2.0, 3.0, 4.0])
+    h = scored_rows_hash(plan, base)
+    assert scored_rows_hash(plan, base.with_columns(pl.col("prediction") * 2)) == h
+    assert scored_rows_hash(plan, base.with_columns(pl.col("y").cast(pl.Float32))) == h
+    assert scored_rows_hash(plan, base.with_columns(pl.col("y").reverse())) != h  # other rows
+    assert scored_rows_hash(plan, base.with_columns(pl.lit("x").alias("row"))) != h
+    keyed = build_group_plan(None, 4, GroupKFoldConfig(n_folds=2, id_column="i"),
+                             pl.Series("i", ["a", "b", "c", "d"]))
+    assert scored_rows_hash(keyed, base) != h  # the split's own identity is in it too
+
+
+def test_work0015_holdout_hash_covers_target_and_group():
+    a = pl.DataFrame({"g": ["x", "x", "y"], "t": [1.0, 2.0, 3.0], "feature_q": [0.0, 0.0, 0.0]})
+    h = holdout_hash(a, "t", "g")
+    assert holdout_hash(a.with_columns(pl.col("feature_q") + 1), "t", "g") == h
+    assert holdout_hash(a.with_columns(pl.col("t").reverse()), "t", "g") != h
+    assert holdout_hash(a.with_columns(pl.lit("z").alias("g")), "t", "g") != h
+    assert holdout_hash(a, "t", "g") != holdout_hash(a, "t") == holdout_hash(a, "t", "absent")
 
 
 def test_work0015_score_binary_with_a_configured_target(tmp_path):
@@ -142,6 +173,14 @@ def test_work0015_blend_means_with_and_without_weights(tmp_path):
     result, store = _blend(tmp_path / "w", [a, b], weights=[3.0, 1.0])
     np.testing.assert_allclose(_load(result, store, "blend_preds")["prediction"].to_numpy(),
                                [1.5, 2.5, np.nan, 5.0])
+
+
+def test_work0015_blend_zero_weight_source_takes_no_part(tmp_path):
+    y = [1.0, 2.0, 3.0]
+    a, b = _preds([1.0, 2.0, 3.0], y), _preds([np.nan, 5.0, np.nan], y)
+    result, store = _blend(tmp_path, [a, b], weights=[1.0, 0.0])
+    np.testing.assert_allclose(_load(result, store, "blend_preds")["prediction"].to_numpy(),
+                               [1.0, 2.0, 3.0])
 
 
 def test_work0015_blend_refusals(tmp_path):
@@ -377,3 +416,81 @@ def test_work0015_demo_branches_one_branch_has_no_blend(tmp_path):
                      "--set", 'pipeline.branches=["plain"]')
     assert result.exit_code == 0, result.output
     assert list(_statuses(tmp_path)) == ["make", "features", "cvplan", "train_plain", "score_plain"]
+
+
+# --------------------------------------------------------------------------- rows_hash / holdout_hash
+
+
+def _plain_branch(tmp_path, **sets):
+    """demo-branches' plain branch only, small: {step: manifest} of one run."""
+    cfg = {k: v for k, v in demo_branches.DEFAULT_CONFIG.items()
+           if not k.endswith(("_clustered", "_blend")) and k != "blend"}
+    cfg = yaml.safe_load(yaml.safe_dump(cfg)) | {"pipeline": {"branches": ["plain"]}}
+    for path, value in sets.items():
+        step, key = path.split("__")
+        cfg[step][key] = value
+    store = LocalCasStore(tmp_path / "store")
+    result = Pipeline(demo_branches.build_steps(cfg), store, tmp_path / "manifests", cfg).run()
+    return {m["step"]: m for m in result["manifests"]}
+
+
+def test_work0015_regenerated_rows_under_the_same_ids_change_rows_hash(tmp_path):
+    """The review's reproduction: another make.seed regenerates every value but
+    keeps the customer ids, so plan_hash and the split's key sequence match."""
+    a = _plain_branch(tmp_path / "a", make__seed=0)
+    b = _plain_branch(tmp_path / "b", make__seed=1)
+    assert a["cvplan"]["meta"]["plan_hash"] == b["cvplan"]["meta"]["plan_hash"]
+    assert a["cvplan"]["meta"]["split_rows_hash"] == b["cvplan"]["meta"]["split_rows_hash"]
+    assert a["score_plain"]["meta"]["rows_hash"] != b["score_plain"]["meta"]["rows_hash"]
+
+
+def test_work0015_a_hyperparameter_keeps_rows_hash(tmp_path):
+    a = _plain_branch(tmp_path)
+    tree = dict(demo_branches.DEFAULT_CONFIG["train_plain"]["model"])
+    tree["params"] = {**tree["params"], "num_leaves": 4}
+    b = _plain_branch(tmp_path, train_plain__model=tree)
+    assert b["train_plain"]["status"] == "success"  # it really re-ran
+    assert a["score_plain"]["meta"]["rows_hash"] == b["score_plain"]["meta"]["rows_hash"]
+
+
+def test_work0015_a_feature_column_keeps_rows_hash(tmp_path):
+    train, _ = _tables()
+    cfg = {"cvplan": {"n_folds": 3, "group_column": "customer_id"},
+           "train": {"model": {"kind": "lightgbm", "params": {"n_estimators": 5, "n_jobs": 1}},
+                     "target": "spend"}}
+    steps = [GroupKFoldStep(), TrainStep(), ScoreStep().bound(keys={"predictions": "oof_preds"})]
+    hashes = []
+    for name, table in (("plain", train), ("wider", train.with_columns(feature_extra=pl.lit(1.0)))):
+        result, _ = _run(tmp_path / name, steps, {"feature_table": (table, "parquet")}, cfg)
+        hashes.append(_manifest(result, "score")["meta"]["rows_hash"])
+    assert hashes[0] == hashes[1] is not None
+
+
+def test_work0015_other_holdout_rows_change_holdout_hash(tmp_path):
+    train, validation = _tables()
+    model = _lightgbm(train)
+    plan = build_group_plan(train["customer_id"], train.height,
+                            GroupKFoldConfig(n_folds=2, group_column="customer_id"))
+    oof = train.select("customer_id", pl.col("spend").alias("prediction"), "spend")
+    seen = []
+    for name, holdout in (("a", validation), ("b", validation.reverse())):
+        result, store = _run(tmp_path / name, [TabularEvalStep()], {
+            "model": (model, "joblib"), "oof_preds": (oof, "parquet"),
+            "fold_plan": (plan, "joblib"), "feature_validation": (holdout, "parquet"),
+            "train_history": (pl.DataFrame(schema=HISTORY_SCHEMA), "parquet"),
+            "feature_importance": (pl.DataFrame(schema=IMPORTANCE_SCHEMA), "parquet"),
+        }, {"evaluate": {"target": "spend"}})
+        report = _load(result, store, "eval_report")
+        assert _manifest(result, "evaluate")["meta"]["holdout_hash"] == report["holdout_hash"]
+        seen.append((report["rows_hash"], report["holdout_hash"]))
+    assert seen[0][0] == seen[1][0] and seen[0][1] != seen[1][1]
+
+
+def test_work0015_demo_branches_pipeline_config():
+    model = demo_branches.PIPELINE_CONFIG
+    assert model().model_dump() == demo_branches.DEFAULT_CONFIG["pipeline"]
+    assert model().branches == list(demo_branches.BRANCHES)
+    with pytest.raises(ValueError, match="extra"):
+        model.model_validate({"branchs": ["plain"]})
+    with pytest.raises(ValueError):
+        demo_branches.build_steps({"pipeline": {"branchs": ["plain"]}})

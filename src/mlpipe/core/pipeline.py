@@ -24,7 +24,12 @@ from mlpipe.core.config import forbids_extras, validate_config
 from mlpipe.core.context import NoopTracker, RunContext, call_tracker
 from mlpipe.core.interfaces import Artifact, Step
 from mlpipe.core.manifest import ManifestLog, git_commit, git_dirty, mlpipe_info
-from mlpipe.core.signature import config_hash, config_subtree, sha256_bytes
+from mlpipe.core.signature import (
+    config_hash,
+    config_subtree,
+    render_params,
+    sha256_bytes,
+)
 
 
 def parse_value(raw: str) -> Any:
@@ -90,6 +95,18 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def check_steps(steps: list[Step]) -> None:
+    """Names key config and manifests, actual keys the registry: a repeat of
+    either would make one step silently read or overwrite another's. Separate
+    from Pipeline so `mlpipe describe` can check a shape without creating a log."""
+    names = [s.name for s in steps]
+    if dups := sorted({n for n in names if names.count(n) > 1}):
+        raise ValueError(f"two steps named {dups}: rename one with step.bound(name=...)")
+    keys = [s.actual(k) for s in steps for k in s.outputs]
+    if dups := sorted({k for k in keys if keys.count(k) > 1}):
+        raise ValueError(f"two steps produce {dups}: rebind one with step.bound(keys=...)")
+
+
 class Pipeline:
     def __init__(
         self,
@@ -103,14 +120,7 @@ class Pipeline:
         sibling_steps: Iterable[str] = (),
     ) -> None:
         self.steps = list(steps)
-        # Names key config and manifests, actual keys the registry: a repeat of
-        # either would make one step silently read or overwrite another's.
-        names = [s.name for s in self.steps]
-        if dups := sorted({n for n in names if names.count(n) > 1}):
-            raise ValueError(f"two steps named {dups}: rename one with step.bound(name=...)")
-        keys = [s.actual(k) for s in self.steps for k in s.outputs]
-        if dups := sorted({k for k in keys if keys.count(k) > 1}):
-            raise ValueError(f"two steps produce {dups}: rebind one with step.bound(keys=...)")
+        check_steps(self.steps)
         # Steps sharing this config that this pipeline doesn't run (a module's serve
         # list beside its training list): their subtrees pass top-level validation
         # untouched and enter no signature here.
@@ -215,6 +225,12 @@ class Pipeline:
             "git_commit": git_commit(self.project_root),
             "config_hash": config_hash(config, step.name),
             "config": config_subtree(config, step.name),  # what promote pins (ADR-0006)
+            # The rest of what the signature covers, and the structure that chose
+            # this step, so a manifest alone says how the step was built. A cache
+            # hit records the current step's values (they hashed to the same).
+            "params": render_params(step),
+            "bind": dict(step.key_map),
+            "pipeline": config.get("pipeline") or {},
             "environment": env,
             "inputs": input_hashes,
             "tag": tag,

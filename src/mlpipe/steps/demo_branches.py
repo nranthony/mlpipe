@@ -26,7 +26,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import Field
+
 from mlpipe.compose import branch
+from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step
 from mlpipe.steps.blend import BlendStep
 from mlpipe.steps.cluster import ClusterStep
@@ -39,6 +42,16 @@ from mlpipe.steps.train import TrainStep
 
 BRANCHES = ("plain", "clustered")
 
+
+class PipelineConfig(StrictConfig):
+    """The top-level `pipeline` dict (structure parameters, ADR-0011). The CLI
+    validates it against a module's `PIPELINE_CONFIG`, so a typo is an error."""
+
+    branches: list[str] = Field(default_factory=lambda: list(BRANCHES))
+
+
+PIPELINE_CONFIG = PipelineConfig
+
 def _train() -> dict[str, Any]:  # a fresh dict per branch: no shared (aliased) subtree
     return {
         "model": {
@@ -50,7 +63,7 @@ def _train() -> dict[str, Any]:  # a fresh dict per branch: no shared (aliased) 
 
 # Small on purpose: tests run it end to end several times.
 DEFAULT_CONFIG: dict[str, Any] = {
-    "pipeline": {"branches": list(BRANCHES)},
+    "pipeline": PipelineConfig().model_dump(),
     "make": {"seed": 0, "customers": 60, "validation_customers": 20},
     "features": {"transformer": {"kind": "passthrough"}},
     "cvplan": {"n_folds": 3, "group_column": "customer_id"},
@@ -84,7 +97,7 @@ def _branch_steps(label: str) -> list[Step]:
 
 
 def branches(config: dict) -> list[str]:
-    chosen = list((config.get("pipeline") or {}).get("branches", BRANCHES))
+    chosen = PipelineConfig.model_validate(config.get("pipeline") or {}).branches
     unknown = [b for b in chosen if b not in BRANCHES]
     if not chosen or unknown or len(set(chosen)) != len(chosen):
         raise ValueError(f"pipeline.branches must be distinct names from {list(BRANCHES)}, "

@@ -19,7 +19,8 @@ from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import FoldPlan, Step, StepResult
 from mlpipe.core.signature import canonical_json, sha256_bytes
-from mlpipe.steps.groupcv import IDENTITY_KEYS, rows_hash
+from mlpipe.steps.groupcv import IDENTITY_KEYS
+from mlpipe.steps.identity import sequence_hash
 
 
 class CVConfig(StrictConfig):
@@ -27,7 +28,7 @@ class CVConfig(StrictConfig):
     purge_eras: int = 4    # eras dropped from train on both sides of the valid block
     embargo_eras: int = 4  # extra eras dropped after the valid block (target overlap)
     era_column: str = "era"
-    # per-row key for `rows_hash` (ADR-0013); without it the era sequence stands in.
+    # per-row key for `split_rows_hash` (ADR-0013); without it the era sequence stands in.
     # Not in plan_hash: it moves no row between folds.
     id_column: str | None = None
 
@@ -42,7 +43,7 @@ def era_order(values: list) -> list:
 
 
 def build_plan(eras: pl.Series, cfg: CVConfig, ids: pl.Series | None = None) -> FoldPlan:
-    """`ids` (the `id_column`'s values) names the rows for `rows_hash`; without
+    """`ids` (the `id_column`'s values) names the rows for `split_rows_hash`; without
     them the era sequence does. Empty folds are reported by `check_folds`."""
     unique = era_order(eras.unique().to_list())
     order = {era: i for i, era in enumerate(unique)}
@@ -71,7 +72,8 @@ def build_plan(eras: pl.Series, cfg: CVConfig, ids: pl.Series | None = None) -> 
         plan_hash=plan_hash,
         group_column=cfg.era_column,
         meta={"purge_eras": cfg.purge_eras, "embargo_eras": cfg.embargo_eras,
-              "rows_hash": rows_hash(ids if ids is not None else eras)},
+              "n_rows": eras.len(),
+              "split_rows_hash": sequence_hash(ids if ids is not None else eras)},
     )
 
 
@@ -116,6 +118,6 @@ class CVPlanStep(Step):
         check_folds(plan, cfg)
         art = ctx.put(plan, "fold_plan", ext="joblib", kind=kinds.SPLIT)
         ctx.log_meta("plan_hash", plan.plan_hash)
-        ctx.log_meta("rows_hash", plan.meta["rows_hash"])
+        ctx.log_meta("split_rows_hash", plan.meta["split_rows_hash"])
         ctx.log_meta("cv", {"n_eras": eras.n_unique(), **cfg.model_dump()})
         return StepResult(outputs={"fold_plan": art})

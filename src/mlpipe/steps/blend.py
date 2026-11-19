@@ -9,8 +9,8 @@ a blend of probabilities stays a probability.
 
 A blend is meaningful only when every source scores the same rows in the same
 order, so sources whose row count, id columns or target differ are refused. A
-row any source left unscored (NaN) is unscored in the blend: it was not
-predicted out of fold by every member.
+row any weighted source left unscored (NaN) is unscored in the blend: it was not
+predicted out of fold by every member. A source with weight 0 takes no part.
 """
 
 from __future__ import annotations
@@ -67,7 +67,10 @@ def blend(frames: list[pl.DataFrame], names: list[str], weights: list[float] | N
 
     w = np.asarray(weights if weights is not None else [1.0] * len(frames), dtype=np.float64)
     stacked = np.stack([f["prediction"].cast(pl.Float64).to_numpy() for f in frames])
-    pred = (w[:, None] * stacked).sum(axis=0) / w.sum()  # NaN in any source stays NaN
+    # A zero-weight source takes no part (0 * NaN would still be NaN); a NaN in
+    # any source that does stays NaN.
+    used = w > 0
+    pred = (w[used, None] * stacked[used]).sum(axis=0) / w[used].sum()
     return pl.DataFrame([
         *(first[c] for c in ids),
         pl.Series("prediction", pred),

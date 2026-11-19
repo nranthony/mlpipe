@@ -77,9 +77,11 @@ def _project_module(name: str) -> ModuleType | None:
     if not all(part.isidentifier() for part in name.split(".")):
         return None
     # Left on sys.path: signatures locate the module's source later by find_spec.
+    # Appended, not put first: a stray file in the cwd (a `polars.py`, a `lightgbm.py`)
+    # must not shadow a library some step imports lazily later in the run.
     cwd = os.getcwd()
     if cwd not in sys.path:
-        sys.path.insert(0, cwd)
+        sys.path.append(cwd)
     try:
         module = importlib.import_module(name)
     except ModuleNotFoundError as exc:
