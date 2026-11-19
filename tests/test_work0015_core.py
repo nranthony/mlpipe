@@ -486,3 +486,14 @@ def test_work0015_function_param_body_edit_moves_code_hash(tmp_path, monkeypatch
     assert code_hash(Shaped(hooks.shape)) != before
     sys.modules.pop("hookpkg0015.hooks", None)
     sys.modules.pop("hookpkg0015", None)
+
+
+def test_work0015_unbuilt_branch_defaults_are_not_typos(tmp_path):
+    """A config-shaped pipeline's DEFAULT_CONFIG names steps it may not build."""
+    args = ["--pipeline", "demo-branches", "--store-dir", str(tmp_path / "store"),
+            "--manifests-dir", str(tmp_path / "manifests")]
+    one = CliRunner().invoke(app, ["run", *args, "--set", 'pipeline.branches=["plain"]'])
+    assert one.exit_code == 0, one.output
+    assert "train_plain" in one.output and "train_clustered" not in one.output
+    typo = CliRunner().invoke(app, ["run", *args, "--set", "train_plian.target=spend"])
+    assert typo.exit_code != 0

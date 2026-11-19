@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 import uuid
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def run(
     steps, serve, cfg, top = _load(pipeline, config, set_)
     log_dir = _log_dir(pipeline, manifests_dir)
     pipe = Pipeline(steps, LocalCasStore(store_dir), log_dir, cfg, _make_tracker(top, pipeline),
-                    sibling_steps=_siblings(steps + serve, steps))
+                    sibling_steps=_siblings(steps + serve, steps, pipeline))
     try:
         pipe.span(from_step, to_step)
     except ValueError as exc:
@@ -81,7 +82,8 @@ def _load(
     except ValueError as exc:
         raise typer.BadParameter(str(exc), param_hint="--set") from None
     steps, serve = _build(module.build_steps, cfg), _serve_steps(module, cfg)
-    return steps, serve, cfg, validate_config(cfg, [s.name for s in steps + serve])
+    names = [s.name for s in steps + serve] + _spare(module)
+    return steps, serve, cfg, validate_config(cfg, names)
 
 
 def _build(fn, cfg: dict) -> list:
@@ -90,11 +92,24 @@ def _build(fn, cfg: dict) -> list:
     return fn(cfg) if inspect.signature(fn).parameters else fn()
 
 
-def _siblings(every: list, ran: list) -> list[str]:
+def _spare(module) -> list[str]:
+    """Step names a config-shaped pipeline (ADR-0011) knows but may not have built
+    this time: the keys of its DEFAULT_CONFIG. Their subtrees are accepted like a
+    sibling's, so `--set pipeline.branches=["a"]` does not turn the other branch's
+    defaults into typos. A key in neither the built steps nor the defaults still
+    fails validation."""
+    if not inspect.signature(module.build_steps).parameters:
+        return []
+    return [k for k in getattr(module, "DEFAULT_CONFIG", {}) if k not in PipelineConfig.model_fields]
+
+
+def _siblings(every: list, ran: list, pipeline: str) -> list[str]:
     """The sibling rule (work/0009 A2): every step name of the module's training
-    and serve lists that this Pipeline does not run."""
+    and serve lists that this Pipeline does not run, plus a config-shaped
+    module's unbuilt step names."""
     own = {s.name for s in ran}
-    return [s.name for s in every if s.name not in own]
+    names = [s.name for s in every] + _spare(_module(pipeline))
+    return [n for n in dict.fromkeys(names) if n not in own]
 
 
 def _serve_steps(module, cfg: dict) -> list:
@@ -159,7 +174,7 @@ def tune(
         raise typer.BadParameter(f"tune.space cannot search pipeline structure: {shaped}")
     log_dir = _log_dir(pipeline, manifests_dir)
     pipe = Pipeline(steps, LocalCasStore(store_dir), log_dir, cfg, _make_tracker(top, pipeline),
-                    sibling_steps=_siblings(steps + serve, steps))
+                    sibling_steps=_siblings(steps + serve, steps, pipeline))
     study = optuna.create_study(
         study_name=tcfg.study,
         storage=tcfg.storage,
@@ -341,7 +356,7 @@ def predict(
     # --input replaces the source step (or, without one, feeds PredictStep directly)
     run_steps = serve[1:] if input_ is not None and has_source else serve
     pipe = Pipeline(run_steps, store, log_dir, cfg, tracker=None,
-                    sibling_steps=_siblings(steps + serve, run_steps))
+                    sibling_steps=_siblings(steps + serve, run_steps, pipeline))
     try:  # before anything is written
         pipe.resolved_config()
     except (TypeError, ValidationError) as exc:  # config errors are usage errors
@@ -408,11 +423,15 @@ def show(
     pipeline: str = PIPELINE,
     step: list[str] = typer.Option(None, "--step", help="only these steps (repeatable)"),
     as_json: bool = typer.Option(False, "--json", help="full records, for agents and scripts"),
+    run_sel: str = typer.Option(None, "--run", help="a run_id prefix or tag (see `mlpipe runs`); "
+                                                    "default: each step's latest"),
     store_dir: Path = typer.Option(Path("store")),
     manifests_dir: Path = MANIFESTS,
 ) -> None:
     """Read-only map from each step's latest completed run to its outputs' store
-    files: what a report (ADR-0010) reads. Prints no data and writes nothing."""
+    files: what a report (ADR-0010) reads. Prints no data and writes nothing.
+    `--run` shows that run's steps instead (a tag matching several runs takes
+    the newest)."""
     import json
 
     from mlpipe.core.manifest import ManifestLog
@@ -420,8 +439,11 @@ def show(
     steps, serve, _, _ = _load(pipeline)
     order = [s.name for s in steps + serve]
     store = LocalCasStore(store_dir)
-    records = [m for m in latest_by_step(ManifestLog(_log_dir(pipeline, manifests_dir)).entries(), order)
-               if not step or m["step"] in step]
+    entries = ManifestLog(_log_dir(pipeline, manifests_dir)).entries()
+    if run_sel:
+        chosen = _pick_runs(pipeline, manifests_dir, [run_sel])[0]
+        entries = [m for m in entries if m.get("run_id") == chosen.run_id]
+    records = [m for m in latest_by_step(entries, order) if not step or m["step"] in step]
     if not records:
         raise typer.BadParameter(f"no completed manifests for {pipeline!r}"
                                  + (f" steps {step}" if step else ""))
@@ -446,6 +468,349 @@ def show(
         if r["metrics"]:
             shown = ", ".join(f"{k}={v:.4g}" for k, v in sorted(r["metrics"].items()))
             typer.echo(f"    metrics: {shown}")
+
+
+# ----------------------------------------------------------------- agent surface (C14)
+# describe / runs / compare / view only read: they never write to store/ or
+# manifests/ (ADR-0010), so they do not construct a store or log that would create
+# a missing directory.
+
+
+def _read_runs(pipeline: str, manifests_dir: Path | None):
+    from mlpipe.compare import group_runs
+    from mlpipe.core.manifest import ManifestLog
+
+    log_dir = _log_dir(pipeline, manifests_dir)
+    if not (log_dir / "index.jsonl").exists():
+        raise typer.BadParameter(f"no manifests for {pipeline!r} under {log_dir}: run it first",
+                                 param_hint="--pipeline")
+    runs, legacy = group_runs(ManifestLog(log_dir).entries())
+    if not runs:
+        raise typer.BadParameter(f"no runs recorded for {pipeline!r} under {log_dir}")
+    return runs, legacy
+
+
+def _pick_runs(pipeline: str, manifests_dir: Path | None, selectors: list[str]) -> list:
+    """Runs for selectors, in the order given. A note about a tag that matched
+    several runs goes to stderr, so `--json` on stdout stays parseable."""
+    from mlpipe.compare import SelectorError, resolve
+
+    runs, _ = _read_runs(pipeline, manifests_dir)
+    picked = []
+    for sel in selectors:
+        try:
+            run, note = resolve(runs, sel)
+        except SelectorError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--run/--runs") from None
+        if note:
+            typer.echo(f"note: {note}", err=True)
+        picked.append(run)
+    return picked
+
+
+def _schema(step) -> dict | None:
+    model = getattr(step, "config_model", None)
+    if model is None:
+        return None
+    try:
+        return model.model_json_schema()
+    except Exception as exc:  # noqa: BLE001  a type pydantic cannot describe must not hide the rest
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _step_info(step) -> dict:
+    info = {
+        "name": step.name,
+        "class": f"{type(step).__module__}.{type(step).__qualname__}",
+        "inputs": [step.actual(k) for k in step.inputs],
+        "outputs": [step.actual(k) for k in step.outputs],
+        "config_schema": _schema(step),
+    }
+    if step.key_map:
+        info["key_map"] = dict(step.key_map)  # logical key -> actual registry key
+    return info
+
+
+def _fields(schema: dict | None) -> str:
+    if schema is None:
+        return "no config"
+    props = schema.get("properties")
+    if props is None:
+        return "config schema unavailable"
+    return ", ".join(f"{k}={v['default']!r}" if "default" in v else k for k, v in props.items()) or "no fields"
+
+
+@app.command()
+def describe(
+    pipeline: str = PIPELINE,
+    config: Path = typer.Option(None, help="YAML config file (else module default)"),
+    set_: list[str] = typer.Option(None, "--set", help="config override key.path=value"),
+    as_json: bool = typer.Option(False, "--json", help="machine-readable, keys below"),
+) -> None:
+    """What a pipeline is, without reading its source: steps in order with their
+    ACTUAL input/output keys (after any binding), each config model, the serve
+    steps, and the default config (with --config/--set applied; this is what the
+    steps were built from for config-shaped pipelines).
+
+    --json: {"pipeline", "steps": [S], "serve_steps": [S], "config": {...}} where S =
+    {"name", "class", "inputs": [key], "outputs": [key], "config_schema": JSON
+    schema | null, "key_map"?: {logical: actual}}. A step's config lives under
+    config[name]."""
+    import json
+
+    steps, serve, cfg, _ = _load(pipeline, config, set_)
+    doc = {"pipeline": pipeline, "steps": [_step_info(s) for s in steps],
+           "serve_steps": [_step_info(s) for s in serve], "config": cfg}
+    if as_json:
+        typer.echo(json.dumps(doc, indent=2, default=str))
+        return
+    for title, group in (("steps", doc["steps"]), ("serve steps", doc["serve_steps"])):
+        typer.echo(f"{title}:")
+        for i, s in enumerate(group, 1):
+            typer.echo(f"  {i}. {s['name']}  ({s['class']})")
+            typer.echo(f"       in:     {', '.join(s['inputs']) or '-'}")
+            typer.echo(f"       out:    {', '.join(s['outputs']) or '-'}")
+            typer.echo(f"       config: {_fields(s['config_schema'])}")
+    typer.echo("\nconfig:")
+    typer.echo(yaml.safe_dump(json.loads(json.dumps(cfg, default=str)), sort_keys=False).rstrip())
+
+
+NOISE = re.compile(r"(^|\.)(fold\d+_|n_|best_iteration|final_iteration)")
+
+
+def _short(h: str | None) -> str:
+    return h[:8] if h else "-"
+
+
+@app.command("runs")
+def runs_cmd(
+    pipeline: str = PIPELINE,
+    limit: int = typer.Option(20, min=1, help="newest N runs"),
+    as_json: bool = typer.Option(False, "--json", help="machine-readable, keys below"),
+    manifests_dir: Path = MANIFESTS,
+) -> None:
+    """One row per run (records sharing a run_id), newest first. Records without
+    a run_id (logs from before run grouping) and promote records are skipped and
+    counted. Metrics are named `<step>.<metric>` only when two steps log the same
+    name (the same rule as `compare`).
+
+    --json: {"pipeline", "legacy_records_skipped": n, "runs": [{"run_id", "tag",
+    "ended_at", "steps": {"success","cached","failed"}, "metrics": {name: value},
+    "plan_hash", "rows_hash", "mixed": [why]}]}. Hashes are full; null when no step
+    recorded one."""
+    import json
+
+    from mlpipe.compare import run_hashes, run_metrics
+
+    runs, legacy = _read_runs(pipeline, manifests_dir)
+    shown = list(reversed(runs))[:limit]
+    metrics = run_metrics(shown)
+    rows = []
+    for r in shown:
+        h = run_hashes(r)
+        rows.append({"run_id": r.run_id, "tag": r.tag, "ended_at": r.ended_at, "steps": r.counts(),
+                     "metrics": metrics[r.run_id], "plan_hash": h.plan_hash,
+                     "rows_hash": h.rows_hash, "mixed": h.mixed})
+    if as_json:
+        typer.echo(json.dumps({"pipeline": pipeline, "legacy_records_skipped": legacy, "runs": rows},
+                              indent=2, default=str))
+        return
+    typer.echo(f"{'run':<9} {'ended':<19} {'tag':<14} {'ok':>3} {'cached':>6} {'failed':>6}  "
+               f"{'plan':<8} {'rows':<8}")
+    for r in rows:
+        c = r["steps"]
+        typer.echo(f"{r['run_id'][:8]:<9} {r['ended_at'][:19]:<19} {(r['tag'] or '-')[:14]:<14} "
+                   f"{c['success']:>3} {c['cached']:>6} {c['failed']:>6}  "
+                   f"{_short(r['plan_hash']):<8} {_short(r['rows_hash']):<8}"
+                   + ("  MIXED" if r["mixed"] else ""))
+        # the headline scores: per-fold and iteration bookkeeping stay in --json
+        items = sorted((k, v) for k, v in r["metrics"].items()
+                       if isinstance(v, int | float) and not NOISE.search(k))
+        if items:
+            typer.echo("          " + ", ".join(f"{k}={v:.4g}" for k, v in items[:6])
+                       + (f"  (+{len(items) - 6} more)" if len(items) > 6 else ""))
+    if legacy:
+        typer.echo(f"({legacy} records without a run_id skipped)")
+
+
+def _fmt_cell(v) -> str:
+    return f"{v:.4g}" if isinstance(v, float) else str(v)
+
+
+def _compare_text(c: dict) -> str:
+    labels = {r["run_id"]: r["run_id"][:8] for r in c["runs"]}
+    ids = list(labels)
+    lines = ["runs:"]
+    lines += [f"  {labels[r['run_id']]}  tag={r['tag'] or '-'}  ended={r['ended_at'][:19]}" for r in c["runs"]]
+    best = c.get("best", {})
+    names = list(dict.fromkeys(m for d in c["metrics"].values() for m in d))
+    lines += ["", "metrics" + ("  (* = best, comparable runs only)" if best else "") + ":"]
+    width = max([len(m) for m in names] + [6]) + 2
+    lines.append("  " + "metric".ljust(width) + "".join(labels[i].ljust(14) for i in ids))
+    for m in names:
+        cells = [(_fmt_cell(c["metrics"][i][m]) + (" *" if best.get(m) == i else "")) if m in c["metrics"][i]
+                 else "-" for i in ids]
+        lines.append("  " + m.ljust(width) + "".join(x.ljust(14) for x in cells))
+    lines += ["", "config diff:" + ("" if c["config_diff"] else " none")]
+    for path, values in c["config_diff"].items():
+        lines.append(f"  {path}: " + "  ".join(f"{labels[i]}={_fmt_cell(values[i])}" for i in ids))
+    lines += ["", "hashes:"]
+    for i in ids:
+        h = c["hashes"][i]
+        lines.append(f"  {labels[i]}  plan_hash={h['plan_hash'] or '-'}  rows_hash={h['rows_hash'] or '-'}"
+                     + (f"  MIXED: {'; '.join(h['mixed'])}" if h["mixed"] else ""))
+    lines += ["", f"verdict: {c['verdict']['status']} - {c['verdict']['reason']}"]
+    return "\n".join(lines)
+
+
+def _compare_sections(c: dict) -> tuple[list[dict], dict[str, str]]:
+    from mlpipe.report import table
+    from mlpipe.views import metrics_figure
+
+    label = {r["run_id"]: r["label"] for r in c["runs"]}
+    best = c.get("best", {})
+    names = list(dict.fromkeys(m for d in c["metrics"].values() for m in d))
+    rows = [{"metric": m} | {label[i]: (_fmt_cell(c["metrics"][i][m]) + (" *" if best.get(m) == i else ""))
+                             if m in c["metrics"][i] else "-" for i in label} for m in names]
+    diff = [{"key": p} | {label[i]: _fmt_cell(v[i]) for i in label} for p, v in c["config_diff"].items()]
+    hashes = [{"run": label[i], "plan_hash": c["hashes"][i]["plan_hash"] or "-",
+               "rows_hash": c["hashes"][i]["rows_hash"] or "-",
+               "mixed": "; ".join(c["hashes"][i]["mixed"])} for i in label]
+    v = c["verdict"]
+    sections = [
+        {"heading": f"Verdict: {v['status']}", "note": v["reason"] + (
+            "" if best else " No run is named best."), "html": table(hashes)},
+        {"heading": "Metrics", "figure": metrics_figure({label[i]: c["metrics"][i] for i in label}),
+         "note": "Grouped by metric, one bar per run; count-like metrics are in the table only."
+                 + (" * marks the best value." if best else ""), "html": table(rows)},
+        {"heading": "Config differences", "note": "Only keys whose values differ between the runs.",
+         "html": table(diff) if diff else "<p class='note'>None: the runs share one config.</p>"},
+    ]
+    sources = {}
+    for i, name in label.items():
+        sources[f"plan_hash [{name}]"] = c["hashes"][i]["plan_hash"] or "none"
+        sources[f"rows_hash [{name}]"] = c["hashes"][i]["rows_hash"] or "none"
+    return sections, sources
+
+
+@app.command()
+def compare(
+    pipeline: str = PIPELINE,
+    runs: str = typer.Option(..., "--runs", help="two or more run_id prefixes or tags, comma-separated"),
+    out: Path = typer.Option(None, "--out", help="also write this comparison as an HTML page"),
+    as_json: bool = typer.Option(False, "--json", help="machine-readable, keys below"),
+    manifests_dir: Path = MANIFESTS,
+) -> None:
+    """Metrics side by side, the config keys that differ, and whether the runs may
+    be compared at all (ADR-0013): `comparable` only if plan_hash AND rows_hash
+    match; `row identity unverified` if a rows_hash is missing; else `not
+    comparable`. When not `comparable` no run is named best. Exit code 0 in every
+    case: it reports, it does not gate. Reads manifests only.
+
+    --json: {"runs": [{"run_id","label","tag","ended_at"}], "metrics": {run_id:
+    {name: value}}, "config_diff": {"<step>.<key>": {run_id: value}}, "hashes":
+    {run_id: {"plan_hash","rows_hash","mixed"}}, "verdict": {"status","reason"},
+    "best": {metric: run_id} (only when comparable)}."""
+    import json
+
+    from mlpipe import compare as cmp
+    from mlpipe.report import write_report
+
+    picked = _pick_runs(pipeline, manifests_dir, [s.strip() for s in runs.split(",") if s.strip()])
+    picked = list({r.run_id: r for r in picked}.values())
+    if len(picked) < 2:
+        raise typer.BadParameter("compare needs two or more distinct runs", param_hint="--runs")
+    c = cmp.compare(picked)
+    if out:
+        sections, sources = _compare_sections(c)
+        write_report(out, f"Compare: {pipeline}", sections, sources,
+                     lede=f"{len(picked)} runs: " + ", ".join(r.label for r in picked))
+    if as_json:
+        typer.echo(json.dumps(c | ({"page": str(out)} if out else {}), indent=2, default=str))
+    else:
+        typer.echo(_compare_text(c))
+        if out:
+            typer.echo(f"\nwrote {out}")
+
+
+@app.command()
+def view(
+    pipeline: str = PIPELINE,
+    runs: str = typer.Option(None, "--runs", help="run_id prefixes or tags, comma-separated "
+                                                  "(default: the latest run)"),
+    key: list[str] = typer.Option(None, "--key", help="only these output keys (repeatable)"),
+    color: str = typer.Option(None, help="column to colour the embedding view by"),
+    out: Path = typer.Option(None, "--out", help="page to write "
+                             "(default: reports/<pipeline>/<date>-view-<run>.html)"),
+    store_dir: Path = typer.Option(Path("store")),
+    manifests_dir: Path = MANIFESTS,
+) -> None:
+    """Render every kind-tagged output of the chosen runs with the view registered
+    for its kind (mlpipe.views), runs overlaid on one figure where that makes
+    sense. Kinds without a view are listed on the page, not drawn. The page lists
+    every artifact hash it read and, for several runs, the comparability verdict.
+    Read-only: writes only the page."""
+    from datetime import UTC, datetime
+
+    from mlpipe import compare as cmp
+    from mlpipe.report import table, write_report
+    from mlpipe.views import VIEWS
+
+    if runs:
+        picked = _pick_runs(pipeline, manifests_dir, [s.strip() for s in runs.split(",") if s.strip()])
+    else:
+        picked = [_read_runs(pipeline, manifests_dir)[0][-1]]  # newest run
+    picked = list({r.run_id: r for r in picked}.values())
+    if not store_dir.is_dir():
+        raise typer.BadParameter(f"no store at {store_dir}", param_hint="--store-dir")
+    store = LocalCasStore(store_dir)  # exists, so this creates nothing
+
+    groups: dict[tuple[str, str], dict[str, str]] = {}  # (key, kind) -> {run label: hash}
+    for run in picked:
+        for rec in run.effective().values():
+            for k, kind in (rec.get("kinds") or {}).items():
+                if k in rec["outputs"] and (not key or k in key):
+                    groups.setdefault((k, kind), {})[run.label] = rec["outputs"][k]
+    if not groups:
+        raise typer.BadParameter(
+            "no kind-tagged outputs" + (f" matching {list(key)}" if key else "")
+            + " in the chosen runs: kinds are tagged by steps with ctx.put(..., kind=...)")
+
+    sections, sources, problems = [], {}, []
+    for (k, kind), hashes in groups.items():
+        if kind not in VIEWS:
+            problems.append({"output": k, "kind": kind, "why": f"no view for kind {kind}"})
+            continue
+        try:
+            frames = {label: store.load(h) for label, h in hashes.items()}
+            figures = VIEWS[kind](frames, color=color)
+        except Exception as exc:  # noqa: BLE001  one bad artifact must not hide the others
+            problems.append({"output": k, "kind": kind, "why": f"{type(exc).__name__}: {exc}"})
+            continue
+        for label, h in hashes.items():
+            sources[f"{k} [{label}]"] = h
+        for heading, fig in figures:
+            sections.append({"heading": f"{k}: {heading}", "figure": fig,
+                             "note": f"kind {kind}; runs: {', '.join(hashes)}"})
+
+    lede = f"{len(picked)} run(s): " + ", ".join(r.label for r in picked)
+    if len(picked) > 1:
+        c = cmp.compare(picked)
+        v = c["verdict"]
+        lede += f". Comparability: {v['status']} - {v['reason']}"
+        rows = [{"run": r.label, "plan_hash": c["hashes"][r.run_id]["plan_hash"] or "-",
+                 "rows_hash": c["hashes"][r.run_id]["rows_hash"] or "-"} for r in picked]
+        sections.insert(0, {"heading": f"Comparability: {v['status']}", "note": v["reason"], "html": table(rows)})
+        for r in picked:
+            sources[f"plan_hash [{r.label}]"] = c["hashes"][r.run_id]["plan_hash"] or "none"
+            sources[f"rows_hash [{r.label}]"] = c["hashes"][r.run_id]["rows_hash"] or "none"
+    if problems:
+        sections.append({"heading": "Not drawn", "note": "Outputs with a kind this page could not render.",
+                         "html": table(problems)})
+    path = out or Path("reports") / pipeline / f"{datetime.now(UTC).date().isoformat()}-view-{picked[0].run_id[:8]}.html"
+    write_report(path, f"View: {pipeline}", sections, sources, lede=lede)
+    typer.echo(f"wrote {path} ({len([s for s in sections if s.get('figure') is not None])} figures, "
+               f"{len(problems)} not drawn)")
 
 
 def _gb(paths) -> str:

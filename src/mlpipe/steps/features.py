@@ -14,6 +14,7 @@ import polars as pl
 from pydantic import Field
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 
@@ -59,6 +60,7 @@ class FeatureStep(Step):
         for out_key, df in [("feature_table", train), ("feature_validation", validation)]:
             transformed = pl.from_numpy(transformer.transform(matrix(df)), schema=feats)
             outs[out_key] = ctx.put(df.drop(feats).hstack(transformed), out_key)
-        outs["fitted_transformer"] = ctx.put(transformer, "fitted_transformer", ext="joblib")
+        outs["fitted_transformer"] = ctx.put(transformer, "fitted_transformer", ext="joblib",
+                                             kind=kinds.MODEL)
         ctx.log_meta("features", {"transformer": cfg.kind, "n_features": len(feats)})
         return StepResult(outputs=outs)

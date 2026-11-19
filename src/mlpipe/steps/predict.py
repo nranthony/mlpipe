@@ -21,6 +21,7 @@ from typing import Any
 
 import polars as pl
 
+from mlpipe import kinds
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.core.signature import module_code_hash
 from mlpipe.steps.guards import check_predictions
@@ -87,7 +88,10 @@ class PredictStep(Step):
             if not isinstance(result, pl.DataFrame) or result.height != ids.height:
                 raise ValueError(f"finish must return a polars DataFrame of {ids.height} rows, "
                                  "one per scored row")
-        art = ctx.put(result, "predictions")
+        # ids then `prediction` is the PREDICTIONS shape; a host's `finish` may
+        # reshape it (titanic's has no `prediction` column), so it is a plain table
+        kind = kinds.TABLE if self.finish else kinds.PREDICTIONS
+        art = ctx.put(result, "predictions", kind=kind)
         ctx.log_meta("rows", result.height)
         ctx.log_meta("bundle", hashes["model_bundle"])
         ctx.log_meta("model_name", bundle.get("model_name"))

@@ -15,6 +15,7 @@ import numpy as np
 import polars as pl
 from pydantic import Field
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import FoldPlan, Step, StepResult
 from mlpipe.core.signature import canonical_json, sha256_bytes
@@ -113,7 +114,7 @@ class CVPlanStep(Step):
         ids = lf.select(cfg.id_column).collect()[cfg.id_column] if cfg.id_column else None
         plan = build_plan(eras, cfg, ids)
         check_folds(plan, cfg)
-        art = ctx.put(plan, "fold_plan", ext="joblib")
+        art = ctx.put(plan, "fold_plan", ext="joblib", kind=kinds.SPLIT)
         ctx.log_meta("plan_hash", plan.plan_hash)
         ctx.log_meta("rows_hash", plan.meta["rows_hash"])
         ctx.log_meta("cv", {"n_eras": eras.n_unique(), **cfg.model_dump()})

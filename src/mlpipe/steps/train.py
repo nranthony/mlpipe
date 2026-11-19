@@ -19,6 +19,7 @@ import numpy as np
 import polars as pl
 from pydantic import Field, field_validator
 
+from mlpipe import kinds as artifact_kinds  # `kinds` here is the backend registry's
 from mlpipe.backends.registry import kinds, module_for, resolve
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
@@ -122,20 +123,23 @@ class TrainStep(Step):
             "model": ctx.put(
                 {"full": full, "fold_models": fold_backends, "backend_code": code,
                  "backend_module": backend_module},
-                "model", ext="joblib",
+                "model", ext="joblib", kind=artifact_kinds.MODEL,
             ),
-            # the plan's group column travels with the OOF rows, if any
+            # the plan's group column travels with the OOF rows, if any; this
+            # column order is the PREDICTIONS shape (score and blend rely on it)
             "oof_preds": ctx.put(
                 pl.DataFrame([
                     *([df[plan.group_column]] if plan.group_column else []),
                     pl.Series("prediction", oof),
                     pl.Series(cfg.target, y),
                 ]),
-                "oof_preds",
+                "oof_preds", kind=artifact_kinds.PREDICTIONS,
             ),
-            "train_history": ctx.put(pl.DataFrame(history, schema=HISTORY_SCHEMA), "train_history"),
+            "train_history": ctx.put(pl.DataFrame(history, schema=HISTORY_SCHEMA), "train_history",
+                                     kind=artifact_kinds.CURVES),
             "feature_importance": ctx.put(
-                pl.DataFrame(importance, schema=IMPORTANCE_SCHEMA), "feature_importance"
+                pl.DataFrame(importance, schema=IMPORTANCE_SCHEMA), "feature_importance",
+                kind=artifact_kinds.IMPORTANCE,
             ),
         }
         ctx.log_meta("plan_hash", plan.plan_hash)

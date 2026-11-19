@@ -8,6 +8,7 @@ MLflow happens only on `mlpipe promote` (ADR-0006), never on every run.
 
 from __future__ import annotations
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 
@@ -59,7 +60,7 @@ class RegisterStep(Step):
             bundle["id_columns"] = cfg.id_columns
         if self.recipe:
             bundle["recipe"] = ctx.get(self.recipe)
-        art = ctx.put(bundle, "model_bundle", ext="json")
+        art = ctx.put(bundle, "model_bundle", ext="json", kind=kinds.REPORT)
         ctx.log_meta("bundle", {"name": cfg.model_name, "plan_hash": report["plan_hash"],
                                 "rows_hash": bundle["rows_hash"]})
         ctx.log_meta("rows_hash", bundle["rows_hash"])

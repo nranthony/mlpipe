@@ -23,6 +23,7 @@ from collections.abc import Callable
 import polars as pl
 from pydantic import field_validator
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.examples.numerai.eval_metrics import feature_exposure, summarize
@@ -131,7 +132,7 @@ class EvaluateStep(Step):
             ),
         }
         outs = {
-            "eval_report": ctx.put(report, "eval_report", ext="json"),
+            "eval_report": ctx.put(report, "eval_report", ext="json", kind=kinds.METRICS),
             "eval_chart": ctx.put(
                 era_chart(
                     {"oof": scores, "validation": val_scores},
@@ -139,6 +140,7 @@ class EvaluateStep(Step):
                 ),
                 "eval_chart",
                 ext="html",
+                kind=kinds.REPORT,
             ),
         }
         ctx.log_meta("plan_hash", plan.plan_hash)

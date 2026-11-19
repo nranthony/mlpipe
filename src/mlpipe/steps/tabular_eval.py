@@ -15,6 +15,7 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.steps import charts
@@ -146,6 +147,6 @@ class TabularEvalStep(Step):
                   for m, s in curves.items()}
         chart = charts.page(f"Evaluation — {cfg.target} ({cfg.task})", sections, facts)
         return StepResult(outputs={
-            "eval_report": ctx.put(report, "eval_report", ext="json"),
-            "eval_chart": ctx.put(chart, "eval_chart", ext="html"),
+            "eval_report": ctx.put(report, "eval_report", ext="json", kind=kinds.METRICS),
+            "eval_chart": ctx.put(chart, "eval_chart", ext="html", kind=kinds.REPORT),
         })
