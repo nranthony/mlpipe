@@ -103,7 +103,7 @@ Write an ADR, "adopt mlpipe", before the first step lands. It records:
 Not adopting is a legitimate outcome. Then add a STATUS entry citing the output hashes
 from §5.
 
-## 7. Reusing steps, branching, comparing (ADR-0011 to 0013, Proposed)
+## 7. Reusing steps, branching, comparing (ADR-0011 to 0013)
 
 Once one stage works, hosts can compose the generic steps instead of copying them.
 

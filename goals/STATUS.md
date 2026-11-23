@@ -17,7 +17,7 @@
   [docs/adopting.md](../docs/adopting.md).
 - work/0015 (generic, agent-operated experiments, [plan](../work/0015-generic-experiments/plan.md))
   is built on branch `work/0015-generic-experiments`: not merged, not tagged. ADRs
-  0011–0013 are Proposed, awaiting the owner's review. An independent review and a hands-on trial
+  0011–0013 were accepted by the owner on 2026-11-23. An independent review and a hands-on trial
   were run and their findings fixed (`4892c28`). 363 tests pass, ruff clean; the
   orchestration modules are 921 lines (2026-11-19).
 - Due next: the ADR-0009 re-decision (shrink the Numerai example; its trigger, step

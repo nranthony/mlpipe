@@ -23,7 +23,7 @@ tournament pipeline.
   Parquet is the canonical at-rest format (Numerai ships v5.x as parquet, int8).
   DuckDB is permitted *inside* a step for SQL-shaped work; DuckDB types never cross a
   step boundary. A NumPy array may also cross, where the data is not a table (windows,
-  latents), as an `npy` artifact (ADR-0012, Proposed); pandas, DuckDB and tensor types
+  latents), as an `npy` artifact (ADR-0012); pandas, DuckDB and tensor types
   never cross.
 - **Tracker:** MLflow 3.x local — SQLite backend, `./mlruns` artifacts. MLflow is an
   *index and viewing layer only*. The manifests + artifact store are the source of
@@ -44,7 +44,7 @@ tournament pipeline.
   key is rejected. A module's training and serve lists share one config, so a `Pipeline`
   also accepts the subtrees of its `sibling_steps` (every step of the module it doesn't
   run) without validating them; they enter none of its signatures. Pipeline shape may
-  follow config (ADR-0011, Proposed): `build_steps` and `build_serve_steps` may take one
+  follow config (ADR-0011): `build_steps` and `build_serve_steps` may take one
   argument, the raw config dict, and the CLI calls them with it (a zero-argument
   function is called as before). The top-level `pipeline` key (`dict`, default `{}`)
   carries the structure parameters they read (which branches, how many); a module's
@@ -76,7 +76,7 @@ Stored at `store/<hash[:2]>/<hash>.<ext>`. Immutable, deduplicated. A file snaps
 and never hard-linked (the source may be rewritten in place). The codecs, by extension:
 `parquet` (polars), `joblib`, `json` (canonical), `html`, and `npy` (`np.save` with
 `allow_pickle=False`: same array, same bytes; there is no `npz`, whose zip timestamps
-would vary the hash). An output may carry a **kind** (ADR-0012, Proposed): an advisory
+would vary the hash). An output may carry a **kind** (ADR-0012): an advisory
 string naming its shape (`ctx.put(..., kind=)`, held in `Artifact.meta["kind"]`).
 `mlpipe.kinds` lists the vocabulary with one shape each (`table`, `predictions`,
 `curves`, `importance`, `attribution`, `embedding`, `assignments`, `graph_nodes`,
@@ -88,7 +88,7 @@ nothing checks a tag against its shape, and a host may use kinds of its own. Vie
 Declares `inputs: list[str]` and `outputs: list[str]` (artifact keys). Never touches the
 filesystem, tracker SDK, or model libraries directly — only `RunContext`, which serves
 declared inputs only (reading any other key raises). A step may be **bound**
-(ADR-0011, Proposed): `step.bound(name=…, keys={logical: actual})` returns a copy under
+(ADR-0011): `step.bound(name=…, keys={logical: actual})` returns a copy under
 another name, so another config subtree and manifest name, and with a key map. The
 step's code keeps using its own *logical* keys; `RunContext` translates them to the
 *actual* registry keys on every `get`, `get_lazy`, `put`, `put_alias` and
@@ -164,7 +164,7 @@ propagates. Every output hash
 appears as an input hash in some later manifest → the lineage graph is implicit and
 walkable from any model back to raw data + config + commit.
 
-**Comparability** (ADR-0013, Proposed) — `plan_hash` covers the group or era list and the
+**Comparability** (ADR-0013) — `plan_hash` covers the group or era list and the
 CV config, not which rows are in the folds, so equal plan hashes do not prove equal
 rows. Three hashes close that (`steps/identity.py`, all over row-order value sequences):
 
@@ -212,7 +212,7 @@ pass that record to `gc --root-file`, so the champion's lineage stays a gc root.
 | 7 | Evaluate | model + oof_preds + fold_plan + feature_validation → `eval_report` + `eval_chart` (metrics JSON + standalone plotly HTML) | Era-wise corr, sharpe, drawdown, feature exposure — for OOF (`mean_corr`, …) and for the full model on the validation holdout (`val_mean_corr`, …), side by side. Eras with unresolved targets are skipped, and so are the first `purge_eras` validation eras, whose labels overlap the full model's last train eras (`val_skipped_eras` in the report). The per-era scorer is configured by import path (`evaluate.scorer: "pkg.mod:fn"`, declared via `code_deps`); the step default is rank-Pearson, the Numerai example uses a `numerai_corr` port. Both evaluate steps put `rows_hash` (over the scored OOF table, §1) and `holdout_hash` (the holdout's target and group or era) beside `plan_hash` in the report and log them, refuse a plan built over another row count, and raise on NaN holdout predictions. Payout-accurate scoring (NCORR, MMC) is the host's job. A host's frozen holdout must never be the input of a cached step: every run would spend it. Log metrics to MLflow. Generic alternative for the same slot: `TabularEvalStep` (`task: regression` → rmse, mae, r2, corr; `task: binary` → roc_auc, pr_auc, log_loss, brier, accuracy, which need probabilities, so use a classifier backend such as `lightgbm_binary` whose `predict` returns P(y=1)). `TabularEvalStep` also reads `train_history` and `feature_importance` and writes an `eval_chart` (ROC, PR, calibration, confusion / predicted-vs-actual, curves, importance) and a `curves` summary (best vs final iteration per metric) in the report. Generic `ProfileStep` (`steps/profile.py`, ADR-0010): `clean_table` → `data_profile` + `profile_chart`; nothing consumes it, so it never invalidates training. |
 | 8 | Register & package | model + transformer + eval → `model_bundle` | The bundle holds model + fitted transformer + feature list + plan hash, `rows_hash` and `holdout_hash` (absent from a report written before ADR-0013, then `None`), plus the serving recipe when the pipeline declares one (`RegisterStep(recipe="serve_recipe")`: Numerai's clean emits the fill and source era column as an artifact). Registry versions are created only by `mlpipe promote` (ADR-0006). |
 
-**Generic steps and composition (ADR-0011/0012, Proposed).** Beyond the slots above,
+**Generic steps and composition (ADR-0011/0012).** Beyond the slots above,
 `steps/` holds generic steps that read and write the kinds of §1, so they work on any
 pipeline that emits the shapes. Each reads its config subtree under its (possibly
 bound) name.
@@ -379,7 +379,7 @@ protocol. Plotting/metrics hide behind plain functions, not classes.
   `reports/<pipeline>/<date>-<slug>.py` that load those files and call
   `mlpipe.report.write_report`; the page lists every hash it read, and reports never
   write to `store/` or `manifests/`. Procedure: the `report` skill.
-- **Experiments (ADR-0011/0012/0013, Proposed).** Read-only verbs that find, compare
+- **Experiments (ADR-0011/0012/0013).** Read-only verbs that find, compare
   and draw runs without a hand-written script. A *run* is every manifest sharing a
   `run_id`; a step's effective record is its last completed one, so a cache hit reads
   like the execution it reused. Manifests without a `run_id` (logs before run
@@ -468,7 +468,7 @@ xgboost = "myproj.backends:XGBBackend"  # a ModelBackend class
 
 A name claimed twice is an error. Entry points come from installed metadata, so they
 appear after the host package is (re)installed. A pipeline need not be installed at all
-(ADR-0011, Proposed): `--pipeline` resolves a registered name first, else a dotted module
+(ADR-0011): `--pipeline` resolves a registered name first, else a dotted module
 path importable from the working directory that defines `build_steps` (the cwd is appended to
 `sys.path`, so a stray `polars.py` there cannot shadow a library). The manifest log directory is the name as given
 (`manifests/experiments.cluster_ablation`). A step class defined there is

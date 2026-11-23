@@ -1,6 +1,6 @@
 # ADR-0011: Bound steps, instance parameters in signatures, config-shaped and project-local pipelines
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-11-23)
 - Date: 2026-11-19
 - Deciders: nanthony (to review on branch `work/0015-generic-experiments`), Claude
 

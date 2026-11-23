@@ -1,6 +1,6 @@
 # ADR-0012: Artifact kinds, array artifacts, and views chosen by kind
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-11-23)
 - Date: 2026-11-19
 - Deciders: nanthony (to review on branch `work/0015-generic-experiments`), Claude
 
