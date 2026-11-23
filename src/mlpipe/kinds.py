@@ -11,6 +11,7 @@ views (`mlpipe.views`) and generic steps (score, blend) that read it.
 from __future__ import annotations
 
 TABLE = "table"              # parquet: any polars table
+RECORDS = "records"          # parquet: a small table meant to be read (a ranking, a summary)
 # parquet: id/group columns first, then `prediction`, then the target column
 # directly after it when there is one (one row per scored row; NaN = not scored)
 PREDICTIONS = "predictions"
@@ -30,5 +31,5 @@ REPORT = "report"            # html or json: for a human, not a view
 MODEL = "model"              # joblib: a fitted model or transformer
 SPLIT = "split"              # joblib: a FoldPlan
 
-KNOWN = (TABLE, PREDICTIONS, CURVES, IMPORTANCE, ATTRIBUTION, EMBEDDING, ASSIGNMENTS,
+KNOWN = (TABLE, RECORDS, PREDICTIONS, CURVES, IMPORTANCE, ATTRIBUTION, EMBEDDING, ASSIGNMENTS,
          GRAPH_NODES, GRAPH_EDGES, SERIES, MATRIX, ARRAY, METRICS, REPORT, MODEL, SPLIT)

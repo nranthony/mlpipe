@@ -306,7 +306,8 @@ def verdict_of(hashes: dict[str, Hashes], labels: dict[str, str]) -> Verdict:
             return Verdict(NOT_COMPARABLE, f"{labels[rid]} is mixed: {'; '.join(h.mixed)}")
         if h.plan_hash is None:
             return Verdict(NOT_COMPARABLE, f"{labels[rid]} has no plan_hash (no score or "
-                                           "eval step recorded one)")
+                                           "eval step recorded one: nothing says which rows "
+                                           "its metrics were computed on)")
     if len({h.plan_hash for h in hashes.values()}) > 1:
         return Verdict(NOT_COMPARABLE, "plan_hash differs between runs: " + _show(hashes, labels, "plan_hash"))
     if len({h.rows_hash for h in hashes.values() if h.rows_hash is not None}) > 1:
@@ -395,10 +396,19 @@ def arms(run: Run) -> list[Arm]:
     """The run's scoring steps: those whose meta carries a plan_hash and that logged
     metrics (score_*, evaluate, ...). Split and train steps also carry a plan_hash
     (and train logs fold metrics) but mark themselves with `split_rows_hash`: they
-    fit, they do not score the rows being compared, so they are not arms."""
-    return [Arm(step, [rec], run.position) for step, rec in run.effective().items()
-            if "plan_hash" in (rec.get("meta") or {}) and "split_rows_hash" not in rec["meta"]
-            and rec.get("metrics")]
+    fit, they do not score the rows being compared, so they are not arms.
+
+    A run with no plan_hash anywhere (unsupervised: no split, nothing held out) falls
+    back to every step that logged metrics. Those arms have no row identity, so the
+    verdict is "not comparable" and nothing is named best; the numbers are still
+    shown side by side."""
+    records = run.effective()
+    scored = [Arm(step, [rec], run.position) for step, rec in records.items()
+              if "plan_hash" in (rec.get("meta") or {}) and "split_rows_hash" not in rec["meta"]
+              and rec.get("metrics")]
+    if scored or any("plan_hash" in (rec.get("meta") or {}) for rec in records.values()):
+        return scored
+    return [Arm(step, [rec], run.position) for step, rec in records.items() if rec.get("metrics")]
 
 
 def compare_arms(run: Run) -> dict:

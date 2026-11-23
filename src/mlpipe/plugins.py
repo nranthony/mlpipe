@@ -37,6 +37,8 @@ BUILTIN_PIPELINES = {
     "demo": "mlpipe.steps.demo",
     "demo-tabular": "mlpipe.steps.demo_tabular",
     "demo-branches": "mlpipe.steps.demo_branches",
+    "demo-series": "mlpipe.steps.demo_series",
+    "demo-graph": "mlpipe.steps.demo_graph",
     # "-example": a host's own Numerai pipeline keeps the plain name (ADR-0009)
     "numerai-example": "mlpipe.examples.numerai.pipeline",
     "titanic-example": "mlpipe.examples.titanic.pipeline",

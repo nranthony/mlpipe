@@ -639,7 +639,7 @@ def test_work0015_graph_edges_switches_to_degree_histogram_above_200_nodes():
 def test_work0015_every_registered_view_kind_is_a_known_kind():
     assert set(VIEWS) <= set(kinds.KNOWN)
     assert set(VIEWS) == {"predictions", "curves", "importance", "attribution", "embedding",
-                          "assignments", "graph_edges", "series", "matrix", "metrics"}
+                          "assignments", "graph_edges", "series", "matrix", "metrics", "records"}
 
 
 def test_work0015_cli_import_stays_cheap():

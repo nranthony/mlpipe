@@ -16,6 +16,11 @@ REGISTRY = {
     "lightgbm": "mlpipe.backends.lightgbm_backend:LightGBMBackend",
     "lightgbm_binary": "mlpipe.backends.lightgbm_backend:LightGBMBinaryBackend",
     "torch_mlp": "mlpipe.backends.torch_backend:TorchMLPBackend",
+    # sequence model over window rows (steps/series.py); work/0016
+    "mingru": "mlpipe.backends.mingru_backend:MinGRUBackend",
+    # node models over a graph: used by steps/graph_train.py, not by TrainStep
+    "graph_sage": "mlpipe.backends.graph_backend:GraphSageBackend",
+    "graph_cheb": "mlpipe.backends.graph_backend:GraphChebBackend",
 }
 
 

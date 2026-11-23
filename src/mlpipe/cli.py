@@ -907,7 +907,7 @@ def view(
 
     from mlpipe import compare as cmp
     from mlpipe.report import table, write_report
-    from mlpipe.views import VIEWS
+    from mlpipe.views import PER_KEY, VIEWS
 
     if runs:
         picked = _pick_runs(pipeline, manifests_dir, [s.strip() for s in runs.split(",") if s.strip()])
@@ -926,14 +926,16 @@ def view(
         for rec in run.effective().values():
             for k, kind in (rec.get("kinds") or {}).items():
                 if k in rec["outputs"] and (not key or k in key):
-                    groups.setdefault(kind, []).append((k, run, rec["outputs"][k]))
+                    # series and tables: one group per output key (views.PER_KEY)
+                    group = (kind, k) if kind in PER_KEY else (kind, None)
+                    groups.setdefault(group, []).append((k, run, rec["outputs"][k]))
     if not groups:
         raise typer.BadParameter(
             "no kind-tagged outputs" + (f" matching {list(key)}" if key else "")
             + " in the chosen runs: kinds are tagged by steps with ctx.put(..., kind=...)")
 
     sections, sources, problems = [], {}, []
-    for kind, items in groups.items():
+    for (kind, _), items in groups.items():
         keys = list(dict.fromkeys(k for k, _, _ in items))
         name = ", ".join(keys)
         if kind not in VIEWS:

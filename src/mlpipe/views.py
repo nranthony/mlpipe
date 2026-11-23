@@ -228,6 +228,9 @@ def importance_view(frames: dict[str, pl.DataFrame], top: int = TOP, **opts) -> 
         _need(df, "model", "feature", "gain")
         folds = df.filter(pl.col("model") != "full")
         by_run[label] = (folds if folds.height else df).group_by("feature").agg(pl.col("gain").mean())
+    by_run = {label: df for label, df in by_run.items() if df.height}
+    if not by_run:  # a backend with no importances (an MLP, a GRU) emits an empty table
+        return []
     return [("Feature importance (gain)", _grouped_bars(by_run, "feature", "gain", top, "gain"))]
 
 
@@ -476,7 +479,33 @@ def metrics_view(frames: dict[str, dict], **opts) -> Sections:
     return [("Metrics", metrics_figure(by_run))]
 
 
+# ------------------------------------------------------------------ records
+
+MAX_TABLE_ROWS = 50
+
+
+def records_view(frames: dict[str, pl.DataFrame], **opts) -> Sections:
+    """The first rows of each table, as written (a ranking shows its top)."""
+    import plotly.graph_objects as go
+
+    out: Sections = []
+    for label, df in frames.items():
+        head = df.head(MAX_TABLE_ROWS)
+        cells = [[f"{v:.4g}" if isinstance(v, float) else ("" if v is None else str(v))
+                  for v in head[c].to_list()] for c in head.columns]
+        fig = go.Figure(go.Table(header={"values": head.columns, "align": "left"},
+                                 cells={"values": cells, "align": "left"}))
+        fig.update_layout(height=min(700, 80 + 24 * (head.height + 1)), margin={"t": 10, "b": 10})
+        note = "" if df.height <= MAX_TABLE_ROWS else f" (first {MAX_TABLE_ROWS} of {df.height} rows)"
+        out.append((f"Table: {label}{note}", fig))
+    return out
+
+
 # ------------------------------------------------------------------ registry
+
+# Kinds whose outputs are drawn one output key at a time (runs still overlaid):
+# different series or tables of one run share no axes worth overlaying.
+PER_KEY = (kinds.SERIES, kinds.RECORDS)
 
 VIEWS: dict[str, Callable[..., Sections]] = {
     kinds.PREDICTIONS: predictions_view,
@@ -489,4 +518,5 @@ VIEWS: dict[str, Callable[..., Sections]] = {
     kinds.SERIES: series_view,
     kinds.MATRIX: matrix_view,
     kinds.METRICS: metrics_view,
+    kinds.RECORDS: records_view,
 }
