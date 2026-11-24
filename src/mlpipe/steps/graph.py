@@ -291,6 +291,15 @@ def laplacian_eigenmaps(a: sp.csr_matrix, components: int) -> np.ndarray:
     n = a.shape[0]
     if components + 1 > n:
         raise ValueError(f"spectral: {n} nodes cannot give {components} components")
+    from scipy.sparse.csgraph import connected_components
+
+    parts = connected_components(a, directed=False)[0]
+    if parts > 1:
+        # each extra component adds a trivial eigenvector; the leading coordinates would
+        # then be component indicators in a basis that is not unique
+        raise ValueError(f"spectral: the graph has {parts} disconnected components, so its "
+                         "leading eigenvectors only say which component a row is in (and are "
+                         "not unique). Raise graph.k until `graph_components` is 1")
     deg = np.asarray(a.sum(axis=1)).ravel()
     inv_sqrt = np.where(deg > 0, 1.0 / np.sqrt(np.where(deg > 0, deg, 1.0)), 0.0)
     norm = sp.diags(inv_sqrt) @ a @ sp.diags(inv_sqrt)  # I - L: largest eigenvalues wanted

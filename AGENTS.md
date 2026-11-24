@@ -35,7 +35,9 @@ current system. Work proceeds in cycles defined by `goals/cycleN_*.md`, one at a
 - Repo procedures → `.claude/skills/`: `report` (an agent report from stored artifacts,
   ADR-0010), `experiment` (a hypothesis to a pipeline module, runs and a comparison,
   ADR-0011–0013). Host experiment modules run without installing: `--pipeline
-  <dotted.module>`, importable from the working directory. Shared procedures (`/myconv:make-plan`, `/myconv:wrap-up`, …) arrive via
+  <dotted.module>`, importable from the working directory; `experiments/` at the repo
+  root holds host-style examples that are not in the wheel and may need a library
+  mlpipe does not depend on (ADR-0014). Shared procedures (`/myconv:make-plan`, `/myconv:wrap-up`, …) arrive via
   the myconv plugin, never copied into this repo
 - Human onboarding → [README.md](README.md)
 
@@ -60,7 +62,7 @@ current system. Work proceeds in cycles defined by `goals/cycleN_*.md`, one at a
   the schema, extend the schema first; never bypass validation.
 - Every run goes through the CLI (`mlpipe run` / `tune` / `promote` / `predict` / `lineage`),
   never by importing internals — this guarantees a manifest exists for every execution.
-  `describe` / `runs` / `show` / `compare` / `view` are read-only (at most an HTML page).
+  `describe` / `runs` / `show` / `peek` / `compare` / `view` are read-only (at most an HTML page).
   Reports find artifacts
   with `mlpipe show` and never write to `store/` or `manifests/` (the `report` skill).
 - GPU budget is 12 GB VRAM. Flag any model config that would exceed it before running.

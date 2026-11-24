@@ -38,7 +38,9 @@ class AssociateConfig(StrictConfig):
     method: Literal["spearman", "pearson"] = "spearman"
     absolute: bool = True  # |correlation|: a series and its negation are one item
     order_column: str | None = None  # None: the first column
-    columns: list[str] | None = None  # None: every numeric column after the order column
+    # None: every `feature_*` column (a target or label column is not an item); a table
+    # with none of those: every numeric column after the order column
+    columns: list[str] | None = None
     linkage: Literal["average", "complete", "single"] = "average"
     k: int | None = Field(None, ge=1)  # number of clusters ...
     threshold: float | None = Field(None, ge=0.0)  # ... or a cut on 1 - similarity
@@ -46,7 +48,8 @@ class AssociateConfig(StrictConfig):
     @model_validator(mode="after")
     def _one_cut(self):
         if self.k is not None and self.threshold is not None:
-            raise ValueError("associate: set k or threshold, not both")
+            raise ValueError("associate: set k or threshold, not both (clear the other with "
+                             "`--set <step>.k=null`)")
         return self
 
     def cut(self) -> tuple[str, float]:
@@ -123,8 +126,9 @@ class AssociateStep(Step):
         order = cfg.order_column or df.columns[0]
         if order not in df.columns:
             raise ValueError(f"associate: no order column {order!r} in {df.columns[:12]}")
-        items = cfg.columns if cfg.columns is not None else [
-            c for c in df.columns if c != order and df[c].dtype.is_numeric()]
+        numeric = [c for c in df.columns if c != order and df[c].dtype.is_numeric()]
+        named = [c for c in numeric if c.startswith("feature_")]
+        items = cfg.columns if cfg.columns is not None else (named or numeric)
         missing = [c for c in items if c not in df.columns]
         if missing or not items:
             raise ValueError(f"associate: columns {missing or items} not usable; the table has "

@@ -48,7 +48,9 @@ DEFAULTS: dict[str, Any] = {
     "batch_size": 128,
     "seed": 0,
     "vram_budget_gb": 12.0,
-    "device": "auto",  # "auto" (cuda when available), "cpu" or "cuda"
+    # "cpu" by default so one config gives one result on every host; "auto" takes
+    # cuda when available, "cuda" requires it
+    "device": "cpu",
     # how the recurrence is evaluated: "auto" is parallel on cuda, sequential on
     # the CPU (where the seq_len^2 parallel form is the slower one); same result
     "scan": "auto",
@@ -167,7 +169,8 @@ class MinGRUBackend:
 
     def _array(self, X: pl.DataFrame, where: str) -> np.ndarray:
         """Standardised (rows, seq_len, channels) float32; refuses NaN/null and a
-        window grid other than the one fitted."""
+        window grid other than the one fitted. Centred and scaled in float64, cast
+        after: see `sequence.to_array`."""
         arr, channels = to_array(X)
         bad = ~np.isfinite(arr)
         if bad.any():
@@ -180,7 +183,7 @@ class MinGRUBackend:
             self._channels, self._seq_len = channels, arr.shape[1]
             self._mu = arr.mean(axis=(0, 1))
             sd = arr.std(axis=(0, 1))
-            self._sd = np.where(sd > 0, sd, 1.0).astype(np.float32)
+            self._sd = np.where(sd > 0, sd, 1.0)
         return ((arr - self._mu) / self._sd).astype(np.float32)
 
     # ------------------------------------------------------------------ port
@@ -197,7 +200,10 @@ class MinGRUBackend:
             raise ValueError(f"mingru: unknown params {sorted(unknown)}; known: {sorted(DEFAULTS)}")
         p = {**DEFAULTS, **params}
         self._net, self._params = None, p
-        with _threads(p["threads"]):
+        import torch
+
+        # fork_rng: seeding here must not seed whatever torch code runs next in the process
+        with _threads(p["threads"]), torch.random.fork_rng():
             self._fit(X, y, p, eval_set)
 
     def _fit(self, X, y, p, eval_set) -> None:

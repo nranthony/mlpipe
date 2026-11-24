@@ -11,7 +11,8 @@ e.g. `mingru`. Every output uses an existing kind, so `mlpipe view` draws it:
   previous window is not one step earlier, e.g. across a block gap), `prediction`,
   and the target.
 - `saliency_timeline` (SERIES): order, `saliency`: each window's |gradient x
-  input| at lag k is attributed to the absolute time t - k * step and summed over
+  input| at lag k, relative to that lag's mean, is attributed to the absolute time
+  t - k * step and averaged over
   the windows that contain that time.
 - `saliency_lags` (ATTRIBUTION): feature `t-k`, mean |saliency| and mean signed
   gradient x input per lag.
@@ -63,13 +64,20 @@ def principal_components(h: np.ndarray, k: int) -> np.ndarray:
 
 
 def attribute_in_time(ends: np.ndarray, step: np.ndarray, sal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(times, summed saliency): sal[i, j] (j = 0 the oldest of L lags) lands on
-    ends[i] - (L - 1 - j) * step[i]."""
+    """(times, mean saliency): sal[i, j] (j = 0 the oldest of L lags) lands on
+    ends[i] - (L - 1 - j) * step[i], averaged over the windows that cover that time.
+    Each lag is first divided by its own mean over the windows, so the value says
+    "more than usual for that position in the window" (1 = typical). Without that, and
+    with a sum instead of a mean, a time near the start or end of a run of windows
+    would rank low or high only because fewer windows, at other lags, cover it."""
     lags = np.arange(sal.shape[1] - 1, -1, -1)
     times = (ends[:, None] - lags[None, :] * step[:, None]).ravel()
     keys = np.round(times, 9)
     uniq, inverse = np.unique(keys, return_inverse=True)
-    return uniq, np.bincount(inverse, weights=sal.ravel(), minlength=len(uniq))
+    typical = sal.mean(axis=0, keepdims=True)
+    relative = sal / np.where(typical > 0, typical, 1.0)
+    summed = np.bincount(inverse, weights=relative.ravel(), minlength=len(uniq))
+    return uniq, summed / np.bincount(inverse, minlength=len(uniq))
 
 
 def top_moments(order: np.ndarray, score: np.ndarray, source: str, top: int) -> list[dict]:

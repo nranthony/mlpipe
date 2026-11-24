@@ -241,7 +241,8 @@ def abs_spearman(a: np.ndarray, b: np.ndarray) -> float:
 
 class AgreementStep(Step):
     """Against the synthetic truth: the adjusted Rand index of the grouping, and for
-    each cluster driver its best |Spearman| with a true driver (mean over clusters)."""
+    each cluster driver its |Spearman| with the true driver it is matched to, one to
+    one (so two clusters recovering the same driver do not both count)."""
 
     name = "agreement"
     inputs = ["item_clusters", "response_truth", "cluster_drivers", "driver_truth"]
@@ -253,8 +254,11 @@ class AgreementStep(Step):
         ari = adjusted_rand(both["cluster"].to_numpy(), both["found"].to_numpy())
         drivers, truth = ctx.get("cluster_drivers"), ctx.get("driver_truth")
         joined = drivers.join(truth, on=drivers.columns[0], how="inner")
-        best = [max(abs_spearman(joined[c].to_numpy(), joined[z].to_numpy()) for z in truth.columns[1:])
-                for c in drivers.columns[1:]]
+        from scipy.optimize import linear_sum_assignment
+
+        rho = np.array([[abs_spearman(joined[c].to_numpy(), joined[z].to_numpy())
+                         for z in truth.columns[1:]] for c in drivers.columns[1:]])
+        best = rho[linear_sum_assignment(-rho)]
         metrics = {"ari": ari, "driver_rho_mean": float(np.mean(best)),
                    "driver_rho_min": float(np.min(best)), "n_clusters": float(len(best))}
         for name, value in metrics.items():

@@ -886,6 +886,57 @@ def compare(
 
 
 @app.command()
+def peek(
+    pipeline: str = PIPELINE,
+    key: str = typer.Option(..., "--key", help="an output key, as `describe` and `show` list them"),
+    run_sel: str = typer.Option(None, "--run", help="a run_id prefix or tag (default: the latest run)"),
+    rows: int = typer.Option(20, "--rows", help="rows to print (tables); 0 = all"),
+    as_json: bool = typer.Option(False, "--json", help="the rows as JSON records"),
+    store_dir: Path = typer.Option(Path("store")),
+    manifests_dir: Path = MANIFESTS,
+) -> None:
+    """Print one stored output of a run as numbers: a table's shape, columns and
+    first rows; a JSON artifact whole; an array's shape and summary. For reading
+    what a view draws (cluster assignments, an association matrix, key moments)
+    without writing a script. Read-only."""
+    import json
+
+    import numpy as np
+    import polars as pl
+
+    run = (_pick_runs(pipeline, manifests_dir, [run_sel])[0] if run_sel
+           else _read_runs(pipeline, manifests_dir)[0][-1])
+    found = {k: (rec, h) for rec in run.effective().values() for k, h in rec["outputs"].items()}
+    if key not in found:
+        raise typer.BadParameter(f"run {run.short} has no output {key!r}; it has: {sorted(found)}",
+                                 param_hint="--key")
+    rec, content_hash = found[key]
+    obj = LocalCasStore(store_dir).load(content_hash)
+    kind = (rec.get("kinds") or {}).get(key, "-")
+    if isinstance(obj, pl.DataFrame):
+        head = obj if rows <= 0 else obj.head(rows)
+        if as_json:
+            typer.echo(json.dumps(head.to_dicts(), default=str))
+            return
+        typer.echo(f"{key}  kind={kind}  hash={content_hash[:8]}  step={rec['step']}  "
+                   f"{obj.height} rows x {obj.width} columns")
+        with pl.Config(tbl_rows=head.height, tbl_cols=40, tbl_width_chars=200, fmt_str_lengths=40):
+            typer.echo(str(head))
+    elif isinstance(obj, np.ndarray):
+        info = {"shape": list(obj.shape), "dtype": str(obj.dtype)}
+        if obj.size and np.issubdtype(obj.dtype, np.number):
+            info |= {"min": float(np.nanmin(obj)), "max": float(np.nanmax(obj)),
+                     "mean": float(np.nanmean(obj))}
+        typer.echo(json.dumps(info) if as_json else
+                   f"{key}  kind={kind}  hash={content_hash[:8]}  step={rec['step']}  array {info}")
+    elif isinstance(obj, dict | list):
+        typer.echo(json.dumps(obj, indent=None if as_json else 2, default=str))
+    else:
+        typer.echo(f"{key}  kind={kind}  hash={content_hash[:8]}  step={rec['step']}  "
+                   f"{type(obj).__name__} (not printable; load it in a report script)")
+
+
+@app.command()
 def view(
     pipeline: str = PIPELINE,
     runs: str = typer.Option(None, "--runs", help="run_id prefixes or tags, comma-separated "

@@ -20,6 +20,11 @@
   0011–0013 were accepted by the owner on 2026-11-23. An independent review and a hands-on trial
   were run and their findings fixed (`4892c28`). 363 tests pass, ruff clean; the
   orchestration modules are 921 lines (2026-11-19).
+- work/0016 (series, graph and latent-space experiments,
+  [plan](../work/0016-series-graph-latent/plan.md)) is built on branch
+  `work/0016-series-graph-latent`, stacked on work/0015: not merged, not tagged. ADR-0014
+  (optional dependencies, install commands) is Proposed. 422 tests pass, ruff clean
+  (2026-11-23).
 - Due next: the ADR-0009 re-decision (shrink the Numerai example; its trigger, step
   14, fired) and work/0011's "one spec" (feature selection, cvplan relocation).
 - numerai-example's next full run retrains once (~30 min): the work/0013 train
@@ -853,3 +858,40 @@ Log:
   - **Needs the owner:** accept or amend ADR-0011 to 0013; decide whether this ships as
     one tag with work/0014; decide where host experiment modules live (a research host
     repo is the plan's recommendation).
+- 2026-11-23 — **ADR-0011/0012/0013 accepted by the owner; work/0016 built** (series,
+  graph and latent-space experiments) on `work/0016-series-graph-latent`.
+  - **What changed:** `steps/series.py` (causal à trous `WaveletStep`, `WindowStep`: a
+    sequence as one window per row), `backends/mingru_backend.py` (`mingru`, with
+    `latent` and `saliency`), `steps/latent.py`, `steps/graph.py` (UMAP-style fuzzy
+    graph, Laplacian eigenmaps), `steps/graph_train.py` + `backends/graph_backend.py`
+    (`graph_sage`, `graph_cheb`, with or without node features), `steps/associate.py`,
+    builtin `demo-series` and `demo-graph`, and the host-style
+    `experiments/shrec_drivers.py`. Surface: kind `records` and its view, series drawn
+    one output key at a time, `mlpipe peek` (a stored output as numbers), `compare`
+    shows unsupervised arms side by side and never ranks them. `core/` is untouched
+    (orchestration modules still 921 lines).
+  - **Measured (synthetic demos, seed 0):** demo-series OOF corr raw 0.867, d1 0.292,
+    a3 0.846, blend 0.901, all comparable; with `wavelet.decimate=true` the verdict is
+    "not comparable". The three injected events in the validation blocks are the top
+    three key moments by latent speed; saliency ranks two of them in its top five.
+    demo-graph OOF corr: tabular 0.793, spectral 0.834, sage 0.863, sage_nofeat 0.817,
+    cheb 0.844, cheb_nofeat 0.826 (fold std 0.01–0.04), all comparable. shrec
+    experiment (real shrec, run with its source on the path and a scratch stand-in for
+    the uninstalled statsmodels): grouping by recurrence-graph similarity gives ARI 1.0
+    on three seeds against 0.51–1.0 for raw correlation; the cluster drivers themselves
+    are recovered only moderately (mean matched |rho| 0.43–0.73).
+  - **Checked:** an independent review (no leakage or maths error found; eight smaller
+    defects, all fixed: float32 rounding before standardisation, saliency summed instead
+    of averaged per lag, spectral embedding of a disconnected graph, global torch seed,
+    GPU-dependent default device, wavelet order-column check, a docstring's warm-up
+    condition, one-to-one driver matching) and a hands-on trial of three new requests
+    through the `experiment` skill (all answerable; friction fixed in the skill, `peek`
+    added).
+  - **Not verified here:** the PyWavelets, `umap-learn` and installed-shrec paths (not
+    installed; their tests skip), CUDA training of the new backends, the sparse
+    eigensolver above 3,000 nodes.
+  - **Found in shrec, not fixed (other repo):** `RecurrenceManifold().fit` rejects a
+    single series with the default `standardize=True` ("Input shape not valid").
+  - **Promoted:** nothing.
+  - **Needs the owner:** ADR-0014 and the installs it lists; where host experiment
+    modules live; merge and tag of work/0015 + 0016.

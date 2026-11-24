@@ -179,7 +179,8 @@ class _GraphBackend:
                               f"{p['vram_budget_gb']} GiB; shrink hidden/layers or the graph")
         device = ("cuda" if torch.cuda.is_available() else "cpu") if p["device"] == "auto" else p["device"]
 
-        with cpu_threads(torch, p["threads"]):
+        # fork_rng: seeding here must not seed whatever torch code runs next in the process
+        with cpu_threads(torch, p["threads"]), torch.random.fork_rng():
             torch.manual_seed(p["seed"])
             y_mu, y_sd = float(y_train.mean()), float(y_train.std()) or 1.0
             target = torch.tensor((y_train - y_mu) / y_sd, dtype=torch.float32, device=device)

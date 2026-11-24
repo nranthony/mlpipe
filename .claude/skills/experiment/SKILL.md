@@ -26,7 +26,10 @@ State back to the user, in one or two sentences each:
 - **What would count as "no"** — decide the noise floor first. A difference smaller
   than the spread across folds, or a handful of rows on a small holdout, is not a
   result. Out-of-fold and holdout metrics can disagree; say which one the claim is
-  about.
+  about. Where a model has a seed (`<train step>.model.params.seed`; a data
+  generator's `make.seed` changes the data, which is a different question), the
+  cheapest floor is the control re-run at two or three seeds: a difference inside
+  that spread is "not shown". Each branch's train step has its own seed key.
 
 If the claim needs data the pipeline does not ingest, a package that is not
 installed, or a GPU job that could pass 12 GB, stop and say so: installs and new
@@ -149,6 +152,46 @@ Rules that keep the cache and the comparison honest:
 - A step that predicts with a branch's model must read that branch's feature tables
   (rebind `feature_validation` too), or predict fails on mismatched columns.
 
+### Beyond tabular: series, graphs, latent spaces, unsupervised arms (work/0016)
+
+The same verbs apply; only the steps differ. Read the named demo before writing a
+module of that family, and `describe` it for the exact keys.
+
+| The request mentions | Steps | Worked example |
+|---|---|---|
+| time series, frequency bands, wavelets, a recurrent model | `steps/series.py`: `WaveletStep(levels=L)` → `band_d1…dL`, `band_aL`; `WindowStep` turns a series table into one window per row; `train.model.kind: mingru` | `demo-series` |
+| "where in time does the model react", latent space | `steps/latent.py`: `LatentStep` → `latent`, `latent_timeline`, `saliency_timeline`, `saliency_lags`, `key_moments` | `demo-series` |
+| a graph from features (UMAP-style), node models, spectral methods | `steps/graph.py`: `GraphStep`, `SpectralEmbedStep`; `steps/graph_train.py`: `GraphTrainStep` with `graph_sage` / `graph_cheb`, `model.params.node_features` | `demo-graph` |
+| "which series/columns belong together" | `steps/associate.py`: `AssociateStep` (from series, or `precomputed=True` from a similarity matrix) | `experiments/shrec_drivers.py` |
+| a library mlpipe does not ship (shrec, …) | a host step that imports it lazily and sets `code_roots = ("<lib>.",)` | `experiments/shrec_drivers.py` |
+
+Things that decide whether the result means anything:
+
+- **A sequence is a window row.** `WindowStep` writes lag columns
+  `feature_<channel>__t-<k>`; the minGRU backend reads the layout from those names, so
+  TrainStep, ScoreStep, BlendStep and `compare` work unchanged. Windows never cross a
+  block, and `block` is the group column for the fold plan.
+- **The wavelet bank is causal** (trailing filters): safe for a forecasting target.
+  Only Haar is built in; another wavelet needs the `wavelet` extra (ADR-0014).
+- **Bands at their own resolution are not comparable.** With `wavelet.decimate=true`
+  each band keeps its own rows, so `compare` says "not comparable": report each band's
+  numbers separately. To rank or blend bands, keep `decimate=false` and align the
+  windows (`window.origin`, `window.warmup`), as `demo-series` does.
+- **Graph steps are transductive**: the graph and the spectral embedding see every
+  row's features (never the target); `GraphTrainStep` keeps non-train labels out of
+  the loss. Say "transductive" when reporting, and note the model cannot be served by
+  `predict`.
+- **Unsupervised arms have no split**, so `compare --runs <tag>` shows their metrics
+  side by side with the verdict "not comparable" and names no best. That is the
+  correct reading: say which is larger, and that nothing vouches for the rows.
+- **Key moments are candidates, not findings.** `key_moments` ranks times by latent
+  speed and by saliency on the rows `LatentStep` was given (default: the validation
+  windows). Check them against the series before telling the user an event matters.
+- **A config default you want gone** is cleared with `--set <step>.<key>=null`
+  (`associate.k=null` to cut by `threshold` instead).
+- **Missing package** (`umap-learn`, PyWavelets, shrec's dependencies): stop and give
+  the install command from ADR-0014; do not work around it.
+
 Check the shape before running anything heavy:
 
 ```bash
@@ -160,12 +203,12 @@ mlpipe describe --pipeline experiments.<slug>
 ```bash
 mlpipe run --pipeline experiments.<slug> --tag <slug>-smoke --set <small sizes>   # plumbing only
 mlpipe run --pipeline experiments.<slug> --tag <slug>
-mlpipe run --pipeline experiments.<slug> --tag <slug>        # must be all `cached`
+mlpipe run --pipeline experiments.<slug> --tag <slug>-again  # must be all `cached`
 ```
 
 `run` ends with a line naming the run id and tag; use the tag (or the id's first
 characters) to select the run afterwards. A tag shared by several runs selects the
-newest, which for the cached re-run above is the same result. A smoke run proves plumbing and is never
+newest and prints a note each time, so give the cached re-run its own tag. A smoke run proves plumbing and is never
 compared with a full run. If the second full run is not all `cached`, something is
 non-deterministic: fix that before reading any metric. Variants are further runs with
 `--set … --tag <slug>-<variant>`. **Give a run made after a code edit its own tag**
@@ -194,7 +237,10 @@ mlpipe view --pipeline experiments.<slug> --runs <a>,<b> --out reports/<slug>/<d
 ```
 
 `view` renders every kind-tagged output with the view for its kind and overlays runs
-and branches. For a question the standard views do not answer (a latent space linked
+and branches. To read an output as numbers (cluster assignments, an association
+matrix, key moments, a metrics report) use
+`mlpipe peek --pipeline <p> --run <tag> --key <output key> [--rows N] [--json]`;
+you cannot see the page's figures, so quote numbers from `peek` or `compare`. For a question the standard views do not answer (a latent space linked
 to a timeline, a bespoke diagnostic), write a report script with the `report` skill;
 it reads the same stored artifacts (`mlpipe show --run <tag> --json` gives the paths).
 

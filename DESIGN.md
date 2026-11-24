@@ -78,7 +78,7 @@ and never hard-linked (the source may be rewritten in place). The codecs, by ext
 `allow_pickle=False`: same array, same bytes; there is no `npz`, whose zip timestamps
 would vary the hash). An output may carry a **kind** (ADR-0012): an advisory
 string naming its shape (`ctx.put(..., kind=)`, held in `Artifact.meta["kind"]`).
-`mlpipe.kinds` lists the vocabulary with one shape each (`table`, `predictions`,
+`mlpipe.kinds` lists the vocabulary with one shape each (`table`, `records`, `predictions`,
 `curves`, `importance`, `attribution`, `embedding`, `assignments`, `graph_nodes`,
 `graph_edges`, `series`, `matrix`, `array`, `metrics`, `report`, `model`, `split`);
 nothing checks a tag against its shape, and a host may use kinds of its own. Views
@@ -247,6 +247,42 @@ bound) name.
   (the common upstream) stay as they are. Each branch caches and is configured on its own.
   `branch` raises if a step reads a key that a later step in the list produces (it would
   be renamed to a key nothing has produced yet); put the producer first.
+
+**Series, graph and latent steps (work/0016; optional packages in ADR-0014).** The same
+port and the same verbs carry three more families, with no change to `core/`:
+
+- *A sequence is a window row.* `WindowStep` (`steps/series.py`) turns a series table
+  into `feature_table`/`feature_validation` with lag columns `feature_<c>__t-<k>`
+  (time-major, oldest first; `backends/sequence.py` owns the naming), an order column,
+  `block` (windows never cross one; it is the fold plan's group column), `step` and the
+  target at `horizon`. Validation is the last blocks. `MinGRUBackend` (kind `mingru`)
+  reads the layout from the column names, so TrainStep, ScoreStep and BlendStep are
+  unchanged. `WaveletStep(levels=L)` emits `band_d1…dL`, `band_aL` and `wavelet_energy`
+  from a causal (trailing, à trous) filter bank: a coefficient at t uses samples ≤ t.
+  Haar is built in; other filters come from PyWavelets. `decimate` keeps each band at
+  its own resolution, and such bands are scored on different rows (not comparable).
+- *Latent inspection.* `LatentStep` (`steps/latent.py`) needs a backend with `latent`
+  and `saliency` (minGRU) and emits `latent` (embedding), `latent_timeline` (principal
+  components, `speed`, prediction, target over time), `saliency_timeline`
+  (|gradient × input| attributed to absolute time), `saliency_lags` and `key_moments`
+  (kind `records`: the top times by robust z-score of speed and of saliency).
+- *Graphs.* `GraphStep` (`steps/graph.py`) builds a row graph from the features:
+  `fuzzy` (UMAP's smooth-kNN memberships and fuzzy union over exact neighbours), `knn`,
+  or `umap-learn` (the library's own construction); edges carry `weight` and
+  `distance`. `SpectralEmbedStep` appends Laplacian-eigenmap coordinates as features.
+  `GraphTrainStep` (`steps/graph_train.py`) trains a node model through the optional
+  backend capability `fit_graph`/`predict_graph`/`embed_graph` (`graph_sage`: message
+  passing; `graph_cheb`: a Chebyshev spectral filter; `node_features=false` learns an
+  embedding per node instead of reading features) and emits TrainStep's `oof_preds`
+  shape, so scoring and comparison are unchanged. All three are transductive: every
+  row's features shape the graph, no non-train label enters a loss, and such a model
+  cannot be served by `predict`.
+- *Association.* `AssociateStep` (`steps/associate.py`) clusters the columns of a
+  series table (or a precomputed similarity matrix) by average linkage.
+
+`demo-series` and `demo-graph` are the worked examples. A step that has no split
+(unsupervised) logs metrics without a `plan_hash`; `compare` shows such arms side by
+side, verdict "not comparable", and names no best.
 
 The builtin pipeline `demo-branches` (`steps/demo_branches.py`) is the worked example: the
 `demo-tabular` customers feed one fold plan, then a `plain` branch (`train_plain`,

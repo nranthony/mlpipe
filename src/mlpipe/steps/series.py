@@ -23,7 +23,11 @@ different rows, and scores built on them are not comparable (that is correct).
 WindowStep turns an ordered series into one row per window (`backends/sequence.py`
 names the lag columns). Windows never straddle a block (`block_size`, in units of
 the order column), and neither does the target row, so GroupKFoldStep on `block`
-keeps every train window's rows and targets away from its validation fold. The
+keeps every train window's rows and targets away from its validation fold. That
+holds for the rows WindowStep reads; if the series was filtered upstream, each value
+already looks back further (a wavelet band: `valid_start` rows), so set `warmup` to
+at least that look-back plus (seq_len - 1) steps or the first windows of a block
+depend on the previous block's tail (demo-series does). The
 last blocks (`validation_fraction` of them, at least one) are `feature_validation`.
 """
 
@@ -139,6 +143,12 @@ class WaveletStep(Step):
         cfg = WaveletConfig.model_validate(ctx.config.get(self.name, {}))
         df = ordered(ctx.get("series_table"), cfg.order_column, self.name)
         cols = channels_of(df, cfg.columns, self.name)
+        if not df[cfg.order_column].dtype.is_numeric():
+            raise ValueError(f"wavelet: order column {cfg.order_column!r} is "
+                             f"{df[cfg.order_column].dtype}, not numeric: the filter needs rows in "
+                             "time order on a regular grid")
+        # the filter treats successive rows as one step apart: a gap would be read as none
+        regular_step(df[cfg.order_column].cast(pl.Float64).to_numpy(), cfg.order_column, self.name)
         details, approx, start = atrous(df.select(cols).cast(pl.Float64).to_numpy(), self.levels,
                                         cfg.wavelet)
         if df.height - start < 2:
@@ -188,13 +198,13 @@ class WindowConfig(StrictConfig):
     carry: list[str] = []  # columns copied from each window's end row (labels, events)
 
 
-def regular_step(t: np.ndarray, order: str) -> float:
+def regular_step(t: np.ndarray, order: str, who: str = "window") -> float:
     if len(t) < 2:
-        raise ValueError("window: a series needs two or more rows")
+        raise ValueError(f"{who}: a series needs two or more rows")
     diffs = np.diff(t)
     step = float(diffs[0])
     if step <= 0 or not np.allclose(diffs, step, rtol=1e-9, atol=1e-9 * abs(step)):
-        raise ValueError(f"window: order column {order!r} is not a regular grid "
+        raise ValueError(f"{who}: order column {order!r} is not a regular grid "
                          f"(spacings {np.unique(diffs)[:5]}); resample it upstream")
     return step
 

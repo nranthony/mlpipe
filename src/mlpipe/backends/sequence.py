@@ -63,8 +63,9 @@ def layout(columns: list[str]) -> tuple[list[str], int]:
 
 
 def to_array(X: pl.DataFrame) -> tuple[np.ndarray, list[str]]:
-    """(rows x seq_len x channels float32 array, channels); index 0 on the time axis
-    is the oldest lag."""
+    """(rows x seq_len x channels float64 array, channels); index 0 on the time axis
+    is the oldest lag. float64 on purpose: a channel with a large offset (a price, a
+    counter) loses its variation if it is rounded to float32 before it is centred."""
     channels, seq_len = layout(X.columns)
-    flat = X.cast(pl.Float32).to_numpy()
+    flat = X.cast(pl.Float64).to_numpy()
     return np.ascontiguousarray(flat.reshape(X.height, seq_len, len(channels))), channels
