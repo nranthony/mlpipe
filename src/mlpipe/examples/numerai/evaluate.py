@@ -23,10 +23,13 @@ from collections.abc import Callable
 import polars as pl
 from pydantic import field_validator
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.examples.numerai.eval_metrics import feature_exposure, summarize
 from mlpipe.steps.cvplan import era_order
+from mlpipe.steps.guards import check_predictions
+from mlpipe.steps.identity import holdout_hash, scored_rows_hash
 
 RANK_PEARSON = "mlpipe.examples.numerai.eval_metrics:era_scores"
 
@@ -85,6 +88,7 @@ class EvaluateStep(Step):
         era_scores = load_scorer(cfg.scorer)
         oof = ctx.get("oof_preds")
         plan = ctx.get("fold_plan")
+        rows_hash = scored_rows_hash(plan, oof)  # first: refuses another table's plan
         features_lf = ctx.get_lazy("feature_table")
         feature_cols = [
             c for c in features_lf.collect_schema().names() if c.startswith("feature_")
@@ -102,9 +106,9 @@ class EvaluateStep(Step):
         skip = int(plan.meta.get("purge_eras", 0))
         val_eras = era_order(validation["era"].unique().to_list())
         validation = validation.filter(pl.col("era").is_in(val_eras[skip:]))
-        val_preds = pl.Series(
-            "prediction", ctx.get("model")["full"].predict(validation.select(feature_cols))
-        )
+        raw_preds = ctx.get("model")["full"].predict(validation.select(feature_cols))
+        check_predictions(raw_preds, "evaluate holdout (full model)")
+        val_preds = pl.Series("prediction", raw_preds)
         val_scores = era_scores(
             validation.select("era", cfg.target).with_columns(val_preds), target=cfg.target
         )
@@ -120,6 +124,9 @@ class EvaluateStep(Step):
         report = {
             "metrics": summary,
             "plan_hash": plan.plan_hash,
+            # what was scored (ADR-0013): the OOF rows, and the holdout rows kept
+            "rows_hash": rows_hash,
+            "holdout_hash": holdout_hash(validation, cfg.target, "era"),
             "target": cfg.target,
             "scorer": cfg.scorer,
             "val_skipped_eras": val_eras[:skip],
@@ -129,7 +136,7 @@ class EvaluateStep(Step):
             ),
         }
         outs = {
-            "eval_report": ctx.put(report, "eval_report", ext="json"),
+            "eval_report": ctx.put(report, "eval_report", ext="json", kind=kinds.METRICS),
             "eval_chart": ctx.put(
                 era_chart(
                     {"oof": scores, "validation": val_scores},
@@ -137,8 +144,11 @@ class EvaluateStep(Step):
                 ),
                 "eval_chart",
                 ext="html",
+                kind=kinds.REPORT,
             ),
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
+        ctx.log_meta("rows_hash", report["rows_hash"])
+        ctx.log_meta("holdout_hash", report["holdout_hash"])
         ctx.log_meta("scorer", cfg.scorer)
         return StepResult(outputs=outs)

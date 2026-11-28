@@ -87,9 +87,12 @@ def _root_file_hashes(paths: list[Path], notes: list[str]) -> set[str]:
 
 def _when(m: dict) -> datetime | None:
     try:
-        return datetime.fromisoformat(m.get("ended_at") or m["started_at"])
+        when = datetime.fromisoformat(m.get("ended_at") or m["started_at"])
     except (KeyError, TypeError, ValueError):
         return None
+    # A hand-written or foreign record may lack a zone; comparing it with the
+    # aware cutoff would raise. mlpipe writes UTC, so read it as UTC.
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def _hashes_in(obj) -> set[str]:

@@ -12,7 +12,7 @@ changes a step's output may live here. That is why there is no top-level
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -64,6 +64,10 @@ class PipelineConfig(StrictConfig):
     # Machine-local input cache: a location, not content, so it is outside every
     # signature by design (moving it must not bust the ingest cache).
     download_dir: str | None = None
+    # Structure parameters read by `build_steps(config)` (ADR-0011): how many
+    # branches, which steps. Outside every signature, so they may reach a step
+    # only as its name, keys or constructor arguments, all of which are hashed.
+    pipeline: dict[str, Any] = {}
 
 
 def validate_config(config: dict, step_names: list[str]) -> PipelineConfig:

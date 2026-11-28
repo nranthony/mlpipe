@@ -33,7 +33,11 @@ current system. Work proceeds in cycles defined by `goals/cycleN_*.md`, one at a
   there ships with the next tag, and `tests/test_template.py` renders it); the brief for
   a host adopting mlpipe into existing code → [docs/adopting.md](docs/adopting.md)
 - Repo procedures → `.claude/skills/`: `report` (an agent report from stored artifacts,
-  ADR-0010). Shared procedures (`/myconv:make-plan`, `/myconv:wrap-up`, …) arrive via
+  ADR-0010), `experiment` (a hypothesis to a pipeline module, runs and a comparison,
+  ADR-0011–0013). Host experiment modules run without installing: `--pipeline
+  <dotted.module>`, importable from the working directory; `experiments/` at the repo
+  root holds host-style examples that are not in the wheel and may need a library
+  mlpipe does not depend on (ADR-0014). Shared procedures (`/myconv:make-plan`, `/myconv:wrap-up`, …) arrive via
   the myconv plugin, never copied into this repo
 - Human onboarding → [README.md](README.md)
 
@@ -41,8 +45,9 @@ current system. Work proceeds in cycles defined by `goals/cycleN_*.md`, one at a
 
 - Steps interact with the world ONLY through `RunContext`. No direct file I/O, no
   tracker SDK calls, no model-library imports in step modules outside the backends.
-- Polars DataFrames cross step boundaries; Parquet at rest; DuckDB allowed inside a
-  step only. Never let pandas or DuckDB types leak across a boundary.
+- Polars DataFrames cross step boundaries (NumPy arrays too, as `npy` artifacts);
+  Parquet at rest; DuckDB allowed inside a step only. Never let pandas or DuckDB types
+  leak across a boundary.
 - Only `src/mlpipe/examples/` holds domain code (Numerai: `examples/numerai/`).
   `core/`, `steps/` (generic reusable steps), `backends/`, `trackers/` and `cli.py`
   never import it; `cli.py` names no Numerai artifact. Both rules are test-enforced.
@@ -57,8 +62,9 @@ current system. Work proceeds in cycles defined by `goals/cycleN_*.md`, one at a
   the schema, extend the schema first; never bypass validation.
 - Every run goes through the CLI (`mlpipe run` / `tune` / `promote` / `predict` / `lineage`),
   never by importing internals — this guarantees a manifest exists for every execution.
-  Reports only read: they find artifacts with `mlpipe show` and never write to
-  `store/` or `manifests/` (the `report` skill).
+  `describe` / `runs` / `show` / `peek` / `compare` / `view` are read-only (at most an HTML page).
+  Reports find artifacts
+  with `mlpipe show` and never write to `store/` or `manifests/` (the `report` skill).
 - GPU budget is 12 GB VRAM. Flag any model config that would exceed it before running.
 - No hosted/cloud storage of run data. Local only. Never commit secrets.
 
@@ -72,8 +78,10 @@ current system. Work proceeds in cycles defined by `goals/cycleN_*.md`, one at a
 
 ## When comparing experiments
 
-Cite the fold-plan hash for both runs. If plan hashes differ, the comparison is
-invalid — say so instead of reporting a winner.
+Cite `plan_hash`, `rows_hash` and (where a holdout was scored) `holdout_hash` for both
+runs; use `mlpipe compare`, which applies the rule. If any differs, or one is missing
+("row identity unverified"), the comparison is invalid — say so instead of reporting a
+winner.
 
 ## When blocked
 

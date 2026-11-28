@@ -8,6 +8,7 @@ MLflow happens only on `mlpipe promote` (ADR-0006), never on every run.
 
 from __future__ import annotations
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 
@@ -50,6 +51,9 @@ class RegisterStep(Step):
             "transformer_hash": hashes["fitted_transformer"],
             "features": features,
             "plan_hash": report["plan_hash"],
+            # .get: a report written before ADR-0013 has none (row identity unverified)
+            "rows_hash": report.get("rows_hash"),
+            "holdout_hash": report.get("holdout_hash"),
             "target": report["target"],
             "metrics": report["metrics"],
         }
@@ -57,6 +61,10 @@ class RegisterStep(Step):
             bundle["id_columns"] = cfg.id_columns
         if self.recipe:
             bundle["recipe"] = ctx.get(self.recipe)
-        art = ctx.put(bundle, "model_bundle", ext="json")
-        ctx.log_meta("bundle", {"name": cfg.model_name, "plan_hash": report["plan_hash"]})
+        art = ctx.put(bundle, "model_bundle", ext="json", kind=kinds.REPORT)
+        ctx.log_meta("bundle", {"name": cfg.model_name, "plan_hash": report["plan_hash"],
+                                "rows_hash": bundle["rows_hash"],
+                                "holdout_hash": bundle["holdout_hash"]})
+        ctx.log_meta("rows_hash", bundle["rows_hash"])
+        ctx.log_meta("holdout_hash", bundle["holdout_hash"])
         return StepResult(outputs={"model_bundle": art})

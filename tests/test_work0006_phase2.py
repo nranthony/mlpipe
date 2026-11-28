@@ -46,7 +46,9 @@ def test_work0006_cvplan_carries_era_semantics_in_meta():
     eras = pl.Series("era", [f"e{i:02d}" for i in range(12) for _ in range(3)])
     plan = build_plan(eras, CVConfig(n_folds=3, purge_eras=1, embargo_eras=2))
     assert plan.group_column == "era"
-    assert plan.meta == {"purge_eras": 1, "embargo_eras": 2}
+    # work/0015 C10 adds the split's row identity (ADR-0013) beside the era semantics
+    assert plan.meta.keys() - {"split_rows_hash", "n_rows"} == {"purge_eras", "embargo_eras"}
+    assert (plan.meta["purge_eras"], plan.meta["embargo_eras"]) == (1, 2)
 
 
 def test_work0006_cvplan_hash_unchanged_by_refactor():
@@ -223,9 +225,11 @@ def test_work0006_host_pipeline_and_backend_found_by_entry_point(host_site, tmp_
     dirs = ["--store-dir", str(tmp_path / "store"), "--manifests-dir", str(tmp_path / "m")]
     result = CliRunner().invoke(app, ["run", "--pipeline", "hostpipe", *dirs])
     assert result.exit_code == 0, result.output
-    assert [line.split()[:2] for line in result.output.splitlines()] == [
+    *steps, summary = result.output.splitlines()  # work/0015: a run summary line ends it
+    assert [line.split()[:2] for line in steps] == [
         ["make", "success"], ["cvplan", "success"], ["train", "success"],
     ]
+    assert summary.startswith("run ")
 
 
 def test_work0006_unknown_names_are_rejected():

@@ -21,10 +21,15 @@ from typing import Any
 import yaml
 
 from mlpipe.core.config import forbids_extras, validate_config
-from mlpipe.core.context import NoopTracker, RunContext
+from mlpipe.core.context import NoopTracker, RunContext, call_tracker
 from mlpipe.core.interfaces import Artifact, Step
 from mlpipe.core.manifest import ManifestLog, git_commit, git_dirty, mlpipe_info
-from mlpipe.core.signature import config_hash, config_subtree, sha256_bytes
+from mlpipe.core.signature import (
+    config_hash,
+    config_subtree,
+    render_params,
+    sha256_bytes,
+)
 
 
 def parse_value(raw: str) -> Any:
@@ -40,11 +45,16 @@ def apply_overrides(config: dict, overrides: list[str] | None) -> dict:
     """Apply --set key.path=value pairs (JSON/YAML-typed values) to a config copy."""
     config = copy.deepcopy(config)
     for item in overrides or []:
-        keypath, _, raw = item.partition("=")
+        keypath, eq, raw = item.partition("=")
+        if not eq or not keypath:
+            raise ValueError(f"--set {item!r}: expected key.path=value")
         node = config
         *parents, leaf = keypath.split(".")
         for part in parents:
             node = node.setdefault(part, {})
+            if not isinstance(node, dict):  # a malformed --set, like a missing `=`
+                raise ValueError(  # noqa: TRY004
+                    f"--set {item!r}: {part!r} holds a value, not a mapping")
         node[leaf] = parse_value(raw)
     return config
 
@@ -85,6 +95,18 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def check_steps(steps: list[Step]) -> None:
+    """Names key config and manifests, actual keys the registry: a repeat of
+    either would make one step silently read or overwrite another's. Separate
+    from Pipeline so `mlpipe describe` can check a shape without creating a log."""
+    names = [s.name for s in steps]
+    if dups := sorted({n for n in names if names.count(n) > 1}):
+        raise ValueError(f"two steps named {dups}: rename one with step.bound(name=...)")
+    keys = [s.actual(k) for s in steps for k in s.outputs]
+    if dups := sorted({k for k in keys if keys.count(k) > 1}):
+        raise ValueError(f"two steps produce {dups}: rebind one with step.bound(keys=...)")
+
+
 class Pipeline:
     def __init__(
         self,
@@ -98,6 +120,7 @@ class Pipeline:
         sibling_steps: Iterable[str] = (),
     ) -> None:
         self.steps = list(steps)
+        check_steps(self.steps)
         # Steps sharing this config that this pipeline doesn't run (a module's serve
         # list beside its training list): their subtrees pass top-level validation
         # untouched and enter no signature here.
@@ -119,15 +142,13 @@ class Pipeline:
         tag: str | None = None,
         seeds: list[Artifact] | None = None,
     ) -> dict[str, Any]:
+        lo, hi = self.span(from_step, to_step)
         config = self.resolved_config(overrides)
-        names = [s.name for s in self.steps]
         ctx = RunContext(config, self.store, self.tracker)
         ctx.manifest_log = self.log
-        for artifact in seeds or []:
+        for artifact in seeds or []:  # by actual key
             ctx.register(artifact)
 
-        lo = names.index(from_step) if from_step else 0
-        hi = names.index(to_step) + 1 if to_step else len(self.steps)
         env = environment_info(self.project_root, self.packages)
         run_id = uuid.uuid4().hex  # groups this run's manifests; in no signature
 
@@ -137,7 +158,7 @@ class Pipeline:
         # One tracker parent run per pipeline run, steps beneath it (ADR-0010).
         grouped = hasattr(self.tracker, "start_pipeline")
         if grouped:
-            self.tracker.start_pipeline(run_id, tag)
+            call_tracker(self.tracker, "start_pipeline", run_id, tag)
         status = "failed"
         try:
             upstream = [
@@ -148,8 +169,21 @@ class Pipeline:
             status = "success"
         finally:
             if grouped:
-                self.tracker.end_pipeline(status)
+                call_tracker(self.tracker, "end_pipeline", status)
         return {"artifacts": dict(ctx.registry), "manifests": upstream + written}
+
+    def span(self, from_step: str | None = None, to_step: str | None = None) -> tuple[int, int]:
+        """Slice of steps `--from`/`--to` select. A typo must not run nothing (or
+        everything) without a word, so unknown names and a reversed range raise."""
+        names = [s.name for s in self.steps]
+        for flag, name in (("--from", from_step), ("--to", to_step)):
+            if name is not None and name not in names:
+                raise ValueError(f"{flag} {name!r} is not a step; steps: {names}")
+        lo = names.index(from_step) if from_step else 0
+        hi = names.index(to_step) + 1 if to_step else len(names)
+        if from_step and to_step and lo >= hi:
+            raise ValueError(f"--from {from_step!r} comes after --to {to_step!r}; steps: {names}")
+        return lo, hi
 
     def resolved_config(self, overrides: list[str] | None = None) -> dict:
         """Overrides applied and every subtree validated: what `run` executes with.
@@ -180,9 +214,10 @@ class Pipeline:
         run_id: str,
         from_step: str | None = None,
     ) -> dict:
-        ctx.reset_step(step.inputs)
+        ctx.reset_step(step.inputs, step.key_map)
         started = _now()
-        input_hashes = ctx.input_hashes(step.inputs)
+        # the signature hashes logical keys; manifests record actual ones
+        input_hashes = {step.actual(k): h for k, h in ctx.input_hashes(step.inputs).items()}
         sig = step.signature(ctx)
         base = {
             "step": step.name,
@@ -190,6 +225,12 @@ class Pipeline:
             "git_commit": git_commit(self.project_root),
             "config_hash": config_hash(config, step.name),
             "config": config_subtree(config, step.name),  # what promote pins (ADR-0006)
+            # The rest of what the signature covers, and the structure that chose
+            # this step, so a manifest alone says how the step was built. A cache
+            # hit records the current step's values (they hashed to the same).
+            "params": render_params(step),
+            "bind": dict(step.key_map),
+            "pipeline": config.get("pipeline") or {},
             "environment": env,
             "inputs": input_hashes,
             "tag": tag,
@@ -199,18 +240,21 @@ class Pipeline:
 
         cached = self.log.find_cached(sig)
         if cached and all(self.store.exists(h) for h in cached["outputs"].values()):
+            kinds = cached.get("kinds", {})  # absent in manifests before ADR-0012
             for key, h in cached["outputs"].items():
-                ctx.register(Artifact(key, h, self.store.path_of(h), {}))
+                meta = {"kind": kinds[key]} if key in kinds else {}  # so a put_alias keeps it
+                ctx.register(Artifact(key, h, self.store.path_of(h), meta))
             record = base | {
                 "status": "cached",
                 "outputs": cached["outputs"],
+                "kinds": kinds,
                 "metrics": cached.get("metrics", {}),
                 "meta": cached.get("meta", {}),
                 "ended_at": _now(),
             }
             self.log.write(record)
             if hasattr(self.tracker, "log_cached"):  # so the run's view lists every step
-                self.tracker.log_cached(record)
+                call_tracker(self.tracker, "log_cached", record)
             return record
         if from_step is not None:
             raise RuntimeError(
@@ -218,33 +262,36 @@ class Pipeline:
                 "current config; run without --from (cached steps are skipped anyway)"
             )
 
-        self.tracker.start_run(base)
+        call_tracker(self.tracker, "start_run", base)
         try:
             step.run(ctx)
-            missing = [k for k in step.outputs if k not in ctx.step_outputs]
+            missing = [step.actual(k) for k in step.outputs
+                       if step.actual(k) not in ctx.step_outputs]
             if missing:
                 raise RuntimeError(f"step {step.name!r} did not put outputs: {missing}")
+            outputs = ctx.step_outputs.values()
             record = base | {
                 "status": "success",
-                "outputs": {k: a.content_hash for k, a in ctx.step_outputs.items()},
+                "outputs": {a.key: a.content_hash for a in outputs},
+                "kinds": {a.key: a.meta["kind"] for a in outputs if a.meta.get("kind")},
                 "metrics": ctx.step_metrics,
                 "meta": ctx.step_meta,
                 "ended_at": _now(),
             }
-        except Exception as exc:
+        except BaseException as exc:  # Ctrl-C too: the manifest says it stopped, then why
             # an agent debugging from manifests must see why, not just that (0007 A1)
             self.log.write(base | {
                 "status": "failed", "outputs": {}, "metrics": {}, "ended_at": _now(),
                 "error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc(),
             })
-            self.tracker.end_run("failed")
+            call_tracker(self.tracker, "end_run", "failed")
             raise
         self.log.write(record)
         if hasattr(self.tracker, "log_artifact"):  # reports and charts, viewable there
             for artifact in ctx.step_outputs.values():
                 if artifact.path.suffix in VIEWABLE:
-                    self.tracker.log_artifact(artifact)
-        self.tracker.end_run("success")
+                    call_tracker(self.tracker, "log_artifact", artifact)
+        call_tracker(self.tracker, "end_run", "success")
         return record
 
     def lineage(self, content_hash: str) -> list[dict]:

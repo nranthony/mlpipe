@@ -9,6 +9,7 @@ Design rules (see DESIGN.md §3):
 
 from __future__ import annotations
 
+import copy
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +25,7 @@ import polars as pl
 class Artifact:
     """A persisted, immutable, content-addressed output."""
 
-    key: str                 # logical name, e.g. "clean_table"
+    key: str                 # registry (actual) key, e.g. "clean_table"
     content_hash: str        # sha256 of serialized bytes
     path: Path               # store/<hash[:2]>/<hash>.<ext>
     meta: dict[str, Any] = field(default_factory=dict)
@@ -126,7 +127,9 @@ class RunContext(ABC):
         self._store = store
         self._tracker = tracker
 
-    # inputs: only keys in the running step's `inputs` (they alone are hashed)
+    # inputs: only keys in the running step's `inputs` (they alone are hashed).
+    # Every key here is the step's own logical key; the context maps it through
+    # the step's `key_map` to the registry key (ADR-0011).
     @abstractmethod
     def get(self, key: str) -> Any:
         """Load a declared input artifact into memory."""
@@ -145,12 +148,13 @@ class RunContext(ABC):
 
     # outputs
     @abstractmethod
-    def put(self, obj: Any, key: str, *, ext: str = "parquet") -> Artifact:
-        """Persist an output artifact in the store."""
+    def put(self, obj: Any, key: str, *, ext: str = "parquet", kind: str | None = None) -> Artifact:
+        """Persist an output artifact in the store. `kind` (advisory, see
+        `mlpipe.kinds`) tells views what shape it has (ADR-0012)."""
 
     @abstractmethod
     def put_alias(self, key: str, source_key: str) -> Artifact:
-        """Re-emit a declared input under a new key, with no new bytes."""
+        """Re-emit a declared input under a new key, with no new bytes (and its kind)."""
 
     # records
     @abstractmethod
@@ -178,6 +182,36 @@ class Step(ABC):
     # ("shrec.",) for a sibling library a feature step calls. Data files never
     # reach a signature this way; pass them as seeded artifacts or config values.
     code_roots: tuple[str, ...] = ()
+    # Logical key -> registry key, set only by `bound` (ADR-0011). Replaced, never
+    # mutated: the class default is shared by every instance.
+    key_map: dict[str, str] = {}
+
+    def bound(self, name: str | None = None, keys: dict[str, str] | None = None) -> Step:
+        """A copy under another name (so another config subtree) and/or reading
+        and writing other registry keys; the step's code keeps its own keys."""
+        unknown = set(keys or {}) - {*self.inputs, *self.outputs}
+        if unknown:
+            raise KeyError(f"step {self.name!r} has no input or output {sorted(unknown)}")
+        step = copy.copy(self)
+        if name is not None:
+            step.name = name
+        if keys:
+            step.key_map = {**self.key_map, **keys}
+        return step
+
+    def actual(self, key: str) -> str:
+        return self.key_map.get(key, key)
+
+    def params(self) -> dict[str, Any]:
+        """Constructor state, which changes behaviour as surely as code does, so it
+        is in the signature. Name and keys are hashed on their own.
+
+        An attribute whose name starts with `_` is left out: state that is not
+        behaviour (a client, a cache, a handle) goes in a private attribute. A
+        `pathlib.Path` enters as its string; anything else that cannot be rendered
+        faithfully raises when the signature is computed."""
+        return {k: v for k, v in vars(self).items()
+                if k not in ("name", "key_map") and not k.startswith("_") and v is not None}
 
     def code_deps(self, cfg: dict[str, Any]) -> list[str]:
         """Module names this step resolves at runtime rather than importing, e.g.
@@ -186,8 +220,8 @@ class Step(ABC):
         return []
 
     def signature(self, ctx: RunContext) -> str:
-        """hash(step name, code version, resolved config subtree, input hashes).
-        Concrete steps normally do not override."""
+        """hash(step name, code version, resolved config subtree, input hashes,
+        params, key map). Concrete steps normally do not override."""
         from mlpipe.core.signature import step_signature
 
         return step_signature(self, ctx.input_hashes(self.inputs), ctx.config)

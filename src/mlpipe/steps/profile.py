@@ -13,6 +13,7 @@ import numpy as np
 import polars as pl
 from pydantic import Field
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.steps import charts
@@ -132,7 +133,8 @@ class ProfileStep(Step):
                  "columns with nulls": ", ".join(f"{c} ({r:.1%})" for c, r in nulls.items()) or "none"}
         ctx.log_meta("profile", {"rows": df.height, "features_shown": len(feats)})
         return StepResult(outputs={
-            "data_profile": ctx.put(profile, "data_profile", ext="json"),
+            # per-column facts, not the {"metrics", "plan_hash"} shape: a report
+            "data_profile": ctx.put(profile, "data_profile", ext="json", kind=kinds.REPORT),
             "profile_chart": ctx.put(charts.page("Data profile", sections, facts), "profile_chart",
-                                     ext="html"),
+                                     ext="html", kind=kinds.REPORT),
         })

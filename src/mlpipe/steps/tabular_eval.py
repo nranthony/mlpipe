@@ -15,9 +15,12 @@ from typing import Literal
 import numpy as np
 import polars as pl
 
+from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import Step, StepResult
 from mlpipe.steps import charts
+from mlpipe.steps.guards import check_predictions
+from mlpipe.steps.identity import holdout_hash, scored_rows_hash
 from mlpipe.steps.tabular_metrics import TASKS
 
 
@@ -100,11 +103,13 @@ class TabularEvalStep(Step):
         score = TASKS[cfg.task]
         oof = ctx.get("oof_preds")
         plan = ctx.get("fold_plan")
+        rows_hash = scored_rows_hash(plan, oof)  # first: refuses another table's plan
         summary = score(oof[cfg.target].to_numpy(), oof["prediction"].to_numpy())
 
         validation = ctx.get("feature_validation").filter(pl.col(cfg.target).is_not_null())
         feats = [c for c in validation.columns if c.startswith("feature_")]
         val_pred = ctx.get("model")["full"].predict(validation.select(feats))
+        check_predictions(val_pred, "evaluate holdout (full model)")
         holdout = score(validation[cfg.target].to_numpy(), val_pred)
         summary |= {f"val_{k}": v for k, v in holdout.items()}
 
@@ -117,11 +122,16 @@ class TabularEvalStep(Step):
         report = {
             "metrics": summary,
             "plan_hash": plan.plan_hash,
+            # what was scored (ADR-0013): the OOF rows, and the holdout rows
+            "rows_hash": rows_hash,
+            "holdout_hash": holdout_hash(validation, cfg.target, plan.group_column),
             "target": cfg.target,
             "task": cfg.task,
             "curves": curves,
         }
         ctx.log_meta("plan_hash", plan.plan_hash)
+        ctx.log_meta("rows_hash", report["rows_hash"])
+        ctx.log_meta("holdout_hash", report["holdout_hash"])
 
         scored = {
             "oof": _resolved(oof[cfg.target].to_numpy(), oof["prediction"].to_numpy()),
@@ -142,6 +152,6 @@ class TabularEvalStep(Step):
                   for m, s in curves.items()}
         chart = charts.page(f"Evaluation — {cfg.target} ({cfg.task})", sections, facts)
         return StepResult(outputs={
-            "eval_report": ctx.put(report, "eval_report", ext="json"),
-            "eval_chart": ctx.put(chart, "eval_chart", ext="html"),
+            "eval_report": ctx.put(report, "eval_report", ext="json", kind=kinds.METRICS),
+            "eval_chart": ctx.put(chart, "eval_chart", ext="html", kind=kinds.REPORT),
         })

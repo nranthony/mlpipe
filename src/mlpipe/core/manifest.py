@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import subprocess
 import uuid
+import warnings
 from importlib import metadata
 from pathlib import Path
 
@@ -54,6 +56,10 @@ class ManifestLog:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.index = self.root / "index.jsonl"
+        # entries() cache: records parsed so far, bytes consumed, which file
+        self._seen: list[dict] = []
+        self._offset = 0
+        self._file: tuple[int, int] | None = None
 
     def write(self, record: dict) -> Path:
         record = dict(record)
@@ -61,20 +67,50 @@ class ManifestLog:
         path = self.root / f"{record['step']}_{record['manifest_id']}.json"
         path.write_text(json.dumps(record, indent=2, sort_keys=True))
         line = json.dumps(record, sort_keys=True) + "\n"
-        with self.index.open("a") as f:
+        with self.index.open("a+b") as f:
             # concurrent writers (parallel trials, two agents) must not interleave
             fcntl.flock(f, fcntl.LOCK_EX)
             try:
-                f.write(line)
+                # A writer killed mid-line leaves no newline; appending straight
+                # after it would merge this record into the torn one and lose both.
+                size = f.seek(0, os.SEEK_END)
+                if size:
+                    f.seek(size - 1)
+                    if f.read(1) != b"\n":
+                        line = "\n" + line
+                f.write(line.encode())
                 f.flush()
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
         return path
 
     def entries(self) -> list[dict]:
-        if not self.index.exists():
+        """Every record, oldest first. Every cache lookup reads the log, so only
+        bytes appended since the last call are parsed; a replaced or shrunk file
+        is read again from the start."""
+        try:
+            f = self.index.open("rb")
+        except FileNotFoundError:
+            self._seen, self._offset, self._file = [], 0, None
             return []
-        return [json.loads(line) for line in self.index.read_text().splitlines() if line]
+        with f:
+            st = os.fstat(f.fileno())
+            if (st.st_dev, st.st_ino) != self._file or st.st_size < self._offset:
+                self._seen, self._offset, self._file = [], 0, (st.st_dev, st.st_ino)
+            f.seek(self._offset)
+            data = f.read()
+        # A line without its newline may still be being written by another
+        # process: leave it for the next call rather than parse half a record.
+        complete = data[: data.rfind(b"\n") + 1]
+        for line in complete.splitlines():
+            try:
+                self._seen.append(json.loads(line))
+            except ValueError:  # a torn line (killed writer) must not stop every lookup
+                if line.strip():
+                    warnings.warn(f"{self.index}: skipping an unparsable line "
+                                  f"({line[:40]!r}...)", stacklevel=2)
+        self._offset += len(complete)
+        return list(self._seen)
 
     def find_cached(self, signature: str) -> dict | None:
         """Latest completed execution with this signature, if any."""

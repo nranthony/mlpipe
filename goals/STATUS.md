@@ -15,6 +15,16 @@
 - Release: `v0.3.0` tagged and pushed (2026-10-27). numerai pins it (`bf4a4c7` there,
   121 tests pass). A host adopting mlpipe into existing code starts from
   [docs/adopting.md](../docs/adopting.md).
+- work/0015 (generic, agent-operated experiments, [plan](../work/0015-generic-experiments/plan.md))
+  is built (branch `work/0015-generic-experiments`, merged into `main` 2026-11-27 with work/0016, not tagged). ADRs
+  0011–0013 were accepted by the owner on 2026-11-23. An independent review and a hands-on trial
+  were run and their findings fixed (`4892c28`). 363 tests pass, ruff clean; the
+  orchestration modules are 921 lines (2026-11-19).
+- work/0016 (series, graph and latent-space experiments,
+  [plan](../work/0016-series-graph-latent/plan.md)) is built on branch
+  `work/0016-series-graph-latent`, stacked on work/0015; both merged into `main`
+  2026-11-27 at the owner's request, not tagged. ADR-0014 (optional dependencies) is
+  accepted and its packages installed. 423 tests pass, ruff clean (2026-11-27).
 - Due next: the ADR-0009 re-decision (shrink the Numerai example; its trigger, step
   14, fired) and work/0011's "one spec" (feature selection, cvplan relocation).
 - numerai-example's next full run retrains once (~30 min): the work/0013 train
@@ -780,3 +790,123 @@ Log:
   Priority 2 notes are numerai-repo work, kept in the archive for the human to pass on.
 - 2026-10-27 — **work/0013 complete and archived.** The human reviewed the MLflow UI
   (grouped runs, curves, params, artifacts) and the first report, and closed the item.
+- 2026-11-19 — **work/0015 built: generic, agent-operated experiments** (branch
+  `work/0015-generic-experiments`, [plan](../work/0015-generic-experiments/plan.md);
+  commits `7132b47`, `a70bb1c`, `ca40bd0`, `6fe3bd0` docs, `4892c28` review fixes). Not merged,
+  not tagged; ADR-0011, 0012 and 0013 are Proposed for the owner's review.
+  - **Triggered by:** a five-reviewer audit the same day found one-model-per-pipeline
+    rigidity and several silent-wrong-result bugs.
+  - **What changed:**
+    - *Bound steps (ADR-0011):* `Step.bound(name, keys)` with key translation in
+      `RunContext`; instance parameters and the key map enter the signature (only when
+      non-empty); `mlpipe.compose.branch`; `Pipeline` refuses duplicate names and
+      producers.
+    - *Config-shaped, project-local pipelines:* `build_steps(config)`, the top-level
+      `pipeline:` key, the CLI's spare-step rule, `--set` applied before steps, tracker
+      and tune are built, and `--pipeline <dotted.module>` from the working directory.
+    - *Kinds and arrays (ADR-0012):* `ctx.put(..., kind=)`, `kinds` in manifests,
+      `mlpipe.kinds`, the `npy` codec.
+    - *Split identity (ADR-0013):* the split records `split_rows_hash` (optional
+      `id_column`; Titanic sets it); the scoring steps compute `rows_hash` over it and
+      the scored table's non-`prediction` columns (`steps/identity.py`); the evaluate
+      steps add `holdout_hash`; reports, bundle, register and predict carry them, and
+      `compare` requires them to match.
+    - *Generic steps:* `ScoreStep`, `BlendStep`, `ClusterStep`, `ExplainStep`,
+      `EmbedStep`, the `demo-branches` pipeline; LightGBM `contributions`, torch `embed`.
+    - *Agent surface:* `describe`, `runs`, `show --run`, `compare`, `view`; the
+      `experiment` skill, and the `report` skill's multi-run route.
+    - *Audit fixes:* incremental manifest index that skips a torn line; guarded tracker
+      calls; a failed manifest on Ctrl-C; unknown or reversed `--from`/`--to` refused;
+      atomic `baselines.yaml`; naive `gc` timestamps read as UTC; NaN guards in train,
+      evaluate and predict; predict hashes the stored `backend_module`; torch refuses
+      nulls; LightGBM early stopping rejected; `mape` is minimised; `n_folds >= 2` and
+      empty folds refused.
+    - *Independent review and hands-on trial (`4892c28`):* both were run on the branch
+      and their findings fixed. Comparability as above (`rows_hash` had hashed only the
+      split's key column; regenerated data kept it equal). Signatures: functions nested
+      in list or dict parameters hashed by source, `_private` attributes excluded,
+      `Path` rendered as text. Manifests record `params`, `bind` and `pipeline`, and
+      `write()` repairs a torn last line. `plugins.py` appends the cwd to `sys.path`;
+      `branch` refuses a step reading a key a later step produces; `BlendStep` ignores
+      zero-weight sources. CLI: `run` prints a summary line and takes `--json`; `show`
+      takes `--config`/`--set`; `describe` shows effective config and checks step
+      shape; `compare` takes one run (arms), lists steps whose computation differs
+      with causes and warns when code differs, and names a best only for metrics of
+      known direction, never on NaN, missing values or ties; a module's
+      `PIPELINE_CONFIG` validates `pipeline.*`; `predict` uses the bound step's keys;
+      `promote`'s tracker calls are guarded.
+  - **Measured:** 363 tests pass, ruff clean (after `4892c28`). The orchestration
+    modules (context, manifest, pipeline, signature, store) are 921 lines (148, 149,
+    298, 215, 111), up from 878 before the review fixes and 757 before work/0015,
+    past the ~600 soft signal. The growth is key translation, kinds, the incremental
+    index reader, the tracker guards, and in the review fixes the `params`/`bind`
+    manifest fields, torn-line repair and nested-function hashing, each of which closes
+    an audit or review finding (ADR-0004).
+  - **Promoted:** nothing; `baselines.yaml` is still absent.
+  - **Owed:** every edited step's signature moves once, so numerai-example's retrain
+    (~30 min) still stands, and the other pipelines recompute once with identical
+    bytes. Titanic takes seconds.
+  - **Known limits:**
+    - an ensemble or clustered model cannot be served (`register`/`predict` take one
+      model and one transformer);
+    - Numerai's `cvplan` has no `id_column` yet, so its `split_rows_hash` is the era
+      sequence; its `rows_hash` adds the scored table's era and target columns but no
+      row id, so two row sets with the same eras and targets in the same order cannot
+      be told apart;
+    - `rows_hash` depends on row order: the same rows re-sorted read as not comparable;
+    - `mlpipe view` loads each artifact whole before sampling.
+  - **Needs the owner:** accept or amend ADR-0011 to 0013; decide whether this ships as
+    one tag with work/0014; decide where host experiment modules live (a research host
+    repo is the plan's recommendation).
+- 2026-11-23 — **ADR-0011/0012/0013 accepted by the owner; work/0016 built** (series,
+  graph and latent-space experiments) on `work/0016-series-graph-latent`.
+  - **What changed:** `steps/series.py` (causal à trous `WaveletStep`, `WindowStep`: a
+    sequence as one window per row), `backends/mingru_backend.py` (`mingru`, with
+    `latent` and `saliency`), `steps/latent.py`, `steps/graph.py` (UMAP-style fuzzy
+    graph, Laplacian eigenmaps), `steps/graph_train.py` + `backends/graph_backend.py`
+    (`graph_sage`, `graph_cheb`, with or without node features), `steps/associate.py`,
+    builtin `demo-series` and `demo-graph`, and the host-style
+    `experiments/shrec_drivers.py`. Surface: kind `records` and its view, series drawn
+    one output key at a time, `mlpipe peek` (a stored output as numbers), `compare`
+    shows unsupervised arms side by side and never ranks them. `core/` is untouched
+    (orchestration modules still 921 lines).
+  - **Measured (synthetic demos, seed 0):** demo-series OOF corr raw 0.867, d1 0.292,
+    a3 0.846, blend 0.901, all comparable; with `wavelet.decimate=true` the verdict is
+    "not comparable". The three injected events in the validation blocks are the top
+    three key moments by latent speed; saliency ranks two of them in its top five.
+    demo-graph OOF corr: tabular 0.793, spectral 0.834, sage 0.863, sage_nofeat 0.817,
+    cheb 0.844, cheb_nofeat 0.826 (fold std 0.01–0.04), all comparable. shrec
+    experiment (real shrec, run with its source on the path and a scratch stand-in for
+    the uninstalled statsmodels): grouping by recurrence-graph similarity gives ARI 1.0
+    on three seeds against 0.51–1.0 for raw correlation; the cluster drivers themselves
+    are recovered only moderately (mean matched |rho| 0.43–0.73).
+  - **Checked:** an independent review (no leakage or maths error found; eight smaller
+    defects, all fixed: float32 rounding before standardisation, saliency summed instead
+    of averaged per lag, spectral embedding of a disconnected graph, global torch seed,
+    GPU-dependent default device, wavelet order-column check, a docstring's warm-up
+    condition, one-to-one driver matching) and a hands-on trial of three new requests
+    through the `experiment` skill (all answerable; friction fixed in the skill, `peek`
+    added).
+  - **Not verified here:** the PyWavelets, `umap-learn` and installed-shrec paths (not
+    installed; their tests skip), CUDA training of the new backends, the sparse
+    eigensolver above 3,000 nodes.
+  - **Found in shrec, not fixed (other repo):** `RecurrenceManifold().fit` rejects a
+    single series with the default `standardize=True` ("Input shape not valid").
+  - **Promoted:** nothing.
+  - **Needs the owner:** ADR-0014 and the installs it lists; where host experiment
+    modules live; merge and tag of work/0015 + 0016.
+- 2026-11-27 — **ADR-0014 packages installed by the owner; the three unverified paths
+  verified.** Suite: 423 passed, 2 skipped (the "package missing" error tests).
+  `graph.method=umap-learn` gives the builtin `fuzzy` method's edge weights to float32
+  precision; the shrec experiment runs with shrec on `PYTHONPATH` and no stand-in (ARI
+  1.0 for the recurrence arm, as before). `wavelet.wavelet=db4` found one defect: the
+  published filter orientation put its weight 5-6 samples back, so the smooth band
+  lagged (a3 OOF corr 0.355); the filter is now oriented toward recent samples (0.773,
+  against Haar's 0.839 on the same rows, comparable). Non-Haar wavelets need a larger
+  `window_*.warmup` (skill updated). **Needs the owner:** `uv.lock` records
+  `exclude-newer = 2026-11-21` (the egress window's gate) while `pyproject.toml` says
+  `2026-09-21`; reconcile one way or the other (ADR-0014, Outcome).
+- 2026-11-27 — **work/0015 and work/0016 merged into `main`** (owner's request).
+  `exclude-newer` in `pyproject.toml` moved to the lock's `2026-11-21T05:07:52Z`
+  (owner's choice; ADR-0014 accepted). Not tagged: the version is still 0.3.0, and the
+  numerai host pins `v0.3.0`.

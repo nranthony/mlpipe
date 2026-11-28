@@ -20,6 +20,13 @@ track = ["mlflow>=3", "plotly"]                    # cycle 7: eval reports + tra
 torch = ["torch"]                                  # cycle 8
 dev = ["pytest", "hypothesis", "ruff"]
 template = ["copier==9.18.2"]
+wavelet = [
+    "pywavelets>=1.9.0",
+]
+umap = [
+    "numba>=0.67",
+    "umap-learn>=0.5.12,<0.6",
+]
 
 [project.scripts]
 mlpipe = "mlpipe.cli:app"
@@ -57,10 +64,18 @@ build-constraint-dependencies = [
 ]
 # Resolution quarantine (ADR-0003): ignore anything published after this instant.
 # Set to ~14 days before the day you re-lock; never to "now".
-exclude-newer = "2026-09-21T00:00:00Z"
+# 2026-11-27: set to the egress window's 7-day gate, which produced the current lock
+# (ADR-0014, Outcome; owner's decision). The next re-lock goes back to ~14 days.
+exclude-newer = "2026-11-21T05:07:52Z"
 
 # Explicit default index, so resolution does not follow ambient uv/pip config.
 [[tool.uv.index]]
 name = "pypi"
 url = "https://pypi.org/simple"
 default = true
+
+[dependency-groups]
+shrec = [
+    "graspologic-native>=1.2.1,<2",
+    "statsmodels>=0.14",
+]
