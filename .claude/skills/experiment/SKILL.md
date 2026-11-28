@@ -137,8 +137,8 @@ branch (the feature table, the fold plan) stay shared. Check the result with
 Rules that keep the cache and the comparison honest:
 
 - **One split, shared.** Build the fold plan once, upstream of every branch. Give the
-  split step an `id_column` when the table has a unique row id; a group column works
-  too.
+  split step an `id_column` when the table has a unique row id (a list when the key
+  is composite: `["ticker", "date"]`); a group column works too.
 - **Constructor arguments are for structure** (which keys, which hook); **config is
   for values you will vary** (`--set`). Both are in the signature, and so is the
   source of the step's module and of any function you pass in: editing your step's
@@ -171,6 +171,14 @@ Things that decide whether the result means anything:
   `feature_<channel>__t-<k>`; the minGRU backend reads the layout from those names, so
   TrainStep, ScoreStep, BlendStep and `compare` work unchanged. Windows never cross a
   block, and `block` is the group column for the fold plan.
+- **Many series in one table (a panel: one row per entity and time)**: set
+  `entity_column` on `wavelet`, every `window_*` and `latent_*`. Windows and filters
+  then stay inside an entity and skip, never bridge, an absent date; read the step's
+  meta (`mlpipe show --run <tag> --json`) for how many windows gaps removed. Give
+  the split the composite key: `id_column: ["<entity>", "<time>"]`. State the spacing
+  (`step: 7` for weekly dates counted in days) when entities differ in density; every
+  entity must sit on that one grid. If the target is itself a forward label over H
+  steps, add H to `warmup`.
 - **The wavelet bank is causal** (trailing filters): safe for a forecasting target.
   Only Haar is built in; another wavelet needs the `wavelet` extra (ADR-0014). A
   longer filter looks back further: (filter length - 1) x (2^levels - 1) rows (db4,

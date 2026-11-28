@@ -25,6 +25,9 @@ from mlpipe import kinds
 from mlpipe.steps.charts import PALETTE
 
 MAX_POINTS = 5000  # per trace: a browser page is not a data store
+# A parquet artifact with more rows than this is read as an even thinning (every nth
+# row, lazily) instead of whole: a 2 GB table must not be loaded to draw 5,000 points.
+MAX_ROWS_READ = 500_000
 SEED = 0
 TOP = 20
 MAX_MATRIX = 300  # heatmap side, in cells
@@ -41,6 +44,21 @@ Sections = list[tuple[str, Figure]]
 
 def _color(i: int) -> str:
     return PALETTE[i % len(PALETTE)]
+
+
+def read_for_view(path, max_rows: int | None = None) -> tuple[pl.DataFrame, str]:
+    """(table, note) for a parquet artifact: whole when it has at most `max_rows`
+    rows, else one row in n, evenly spaced, read lazily. The note says what was done ("" for a
+    whole read). `max_rows` defaults to MAX_ROWS_READ, looked up at call time."""
+    limit = MAX_ROWS_READ if max_rows is None else max_rows
+    scan = pl.scan_parquet(path)
+    total = scan.select(pl.len()).collect().item()
+    if total <= limit:
+        return scan.collect(), ""
+    every = -(-total // limit)
+    thinned = scan.gather_every(every).collect()
+    return thinned, (f"1 row in {every} read ({thinned.height:,} of {total:,}); "
+                     "anything computed here is from those rows")
 
 
 def sample(df: pl.DataFrame, n: int = MAX_POINTS) -> pl.DataFrame:
@@ -395,16 +413,23 @@ def graph_edges_view(frames: dict[str, pl.DataFrame], **opts) -> Sections:
 
 def series_view(frames: dict[str, pl.DataFrame], **opts) -> Sections:
     """Lines: the first column is the order, every numeric column after it a line
-    (at most 12 per run), decimated evenly past 5,000 points."""
+    (at most 12 per run), decimated evenly past 5,000 points. A table with several
+    rows per order value (a panel: one row per entity and time) is drawn as the mean
+    over those rows at each order value, and the heading says so: a line through
+    every entity's rows would zig-zag between them."""
     import plotly.graph_objects as go
 
     fig = go.Figure()
     k = 0
+    pooled = []
     for label, df in frames.items():
         order = df.columns[0]
         values = [c for c in df.columns[1:] if df[c].dtype.is_numeric()][:12]
         if not values:
             raise ValueError(f"series has no numeric value columns after {order!r}")
+        if df[order].n_unique() < df.height:
+            pooled.append(label)
+            df = df.group_by(order).agg(pl.col(values).mean())
         df = df.sort(order)
         keep = _thin(np.arange(df.height))
         x = df[order].to_numpy()[keep]
@@ -414,7 +439,8 @@ def series_view(frames: dict[str, pl.DataFrame], **opts) -> Sections:
                                      line={"color": _color(k), "width": 1.5}))
             k += 1
     fig.update_layout(xaxis_title=next(iter(frames.values())).columns[0], height=420)
-    return [("Series", fig)]
+    heading = "Series" + (f" (mean over the rows at each order value: {', '.join(pooled)})" if pooled else "")
+    return [(heading, fig)]
 
 
 def _matrix_of(obj: Any) -> tuple[np.ndarray, list[str] | None, list[str]]:

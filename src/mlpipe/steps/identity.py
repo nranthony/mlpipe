@@ -47,6 +47,27 @@ def sequence_hash(values: pl.Series) -> str:
     return sha256_bytes(lengths.digest() + data.digest())
 
 
+def key_hash(key: pl.Series | pl.DataFrame) -> str:
+    """`split_rows_hash` of a row key. One column: its `sequence_hash`, as it has
+    always been. Several columns (a composite key such as ticker + date): the hash
+    of the columns' sequence hashes in the order given. Each column is hashed on its
+    own, so values cannot run into each other, and equal hashes mean equal row
+    tuples in the same row order. Column names are not part of it."""
+    if isinstance(key, pl.Series):
+        return sequence_hash(key)
+    if key.width == 1:
+        return sequence_hash(key.to_series())
+    return sha256_bytes(canonical_json(
+        {"composite": [sequence_hash(key[c]) for c in key.columns]}).encode())
+
+
+def id_columns(id_column: str | list[str] | None) -> list[str]:
+    """The configured row key as a list of column names (empty: none set)."""
+    if id_column is None:
+        return []
+    return [id_column] if isinstance(id_column, str) else list(id_column)
+
+
 def plan_rows(plan) -> int | None:
     """Rows the plan was built over: recorded since `n_rows` was added to the
     meta; for an older plan, None (only an upper bound is known)."""
