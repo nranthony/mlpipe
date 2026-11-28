@@ -1,6 +1,6 @@
 # ADR-0014: Optional dependencies for wavelet filters, the UMAP reference graph and shrec experiments
 
-- Status: Proposed (packages installed by the owner 2026-11-27; see Outcome)
+- Status: Accepted (owner installed the packages 2026-11-27; see Outcome)
 - Date: 2026-11-23
 - Deciders: nanthony (installs are a host-side step), Claude
 
@@ -72,8 +72,8 @@ graspologic-native 1.3.1. The lock diff is additions only. The window's 7-day ag
 gate overrode this repo's `exclude-newer`, so `uv.lock` now records
 `2026-11-21` while `pyproject.toml` still says `2026-09-21`; numba 0.68.1,
 llvmlite 0.50.0 and pynndescent 0.7.0 are newer than the September cutoff.
-**Needs the owner:** move `exclude-newer` in `pyproject.toml` to match, or re-lock
-under the September cutoff (numba 0.67.0, pynndescent 0.6.0).
+The owner chose (2026-11-27) to move `exclude-newer` in `pyproject.toml` to the
+lock's value, the combination that was tested; the next re-lock returns to ~14 days.
 
 Verified with them installed: the full suite (umap-learn parity and the PyWavelets
 filter tests now run), `graph.method=umap-learn` (edge weights equal the builtin

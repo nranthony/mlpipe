@@ -16,15 +16,15 @@
   121 tests pass). A host adopting mlpipe into existing code starts from
   [docs/adopting.md](../docs/adopting.md).
 - work/0015 (generic, agent-operated experiments, [plan](../work/0015-generic-experiments/plan.md))
-  is built on branch `work/0015-generic-experiments`: not merged, not tagged. ADRs
+  is built (branch `work/0015-generic-experiments`, merged into `main` 2026-11-27 with work/0016, not tagged). ADRs
   0011–0013 were accepted by the owner on 2026-11-23. An independent review and a hands-on trial
   were run and their findings fixed (`4892c28`). 363 tests pass, ruff clean; the
   orchestration modules are 921 lines (2026-11-19).
 - work/0016 (series, graph and latent-space experiments,
   [plan](../work/0016-series-graph-latent/plan.md)) is built on branch
-  `work/0016-series-graph-latent`, stacked on work/0015: not merged, not tagged. ADR-0014
-  (optional dependencies, install commands) is Proposed. 422 tests pass, ruff clean
-  (2026-11-23).
+  `work/0016-series-graph-latent`, stacked on work/0015; both merged into `main`
+  2026-11-27 at the owner's request, not tagged. ADR-0014 (optional dependencies) is
+  accepted and its packages installed. 423 tests pass, ruff clean (2026-11-27).
 - Due next: the ADR-0009 re-decision (shrink the Numerai example; its trigger, step
   14, fired) and work/0011's "one spec" (feature selection, cvplan relocation).
 - numerai-example's next full run retrains once (~30 min): the work/0013 train
@@ -906,3 +906,7 @@ Log:
   `window_*.warmup` (skill updated). **Needs the owner:** `uv.lock` records
   `exclude-newer = 2026-11-21` (the egress window's gate) while `pyproject.toml` says
   `2026-09-21`; reconcile one way or the other (ADR-0014, Outcome).
+- 2026-11-27 — **work/0015 and work/0016 merged into `main`** (owner's request).
+  `exclude-newer` in `pyproject.toml` moved to the lock's `2026-11-21T05:07:52Z`
+  (owner's choice; ADR-0014 accepted). Not tagged: the version is still 0.3.0, and the
+  numerai host pins `v0.3.0`.
