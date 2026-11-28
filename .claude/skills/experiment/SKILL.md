@@ -172,7 +172,13 @@ Things that decide whether the result means anything:
   TrainStep, ScoreStep, BlendStep and `compare` work unchanged. Windows never cross a
   block, and `block` is the group column for the fold plan.
 - **The wavelet bank is causal** (trailing filters): safe for a forecasting target.
-  Only Haar is built in; another wavelet needs the `wavelet` extra (ADR-0014).
+  Only Haar is built in; another wavelet needs the `wavelet` extra (ADR-0014). A
+  longer filter looks back further: (filter length - 1) x (2^levels - 1) rows (db4,
+  3 levels: 49). Set every arm's `window_*.warmup` to at least that plus
+  `seq_len - 1`, or the band arms lose rows the raw arm keeps (blend refuses, and
+  `compare` says "not comparable") and a block's first windows reach into the
+  previous block. A longer filter also lags the signal more, which costs a
+  short-horizon forecast.
 - **Bands at their own resolution are not comparable.** With `wavelet.decimate=true`
   each band keeps its own rows, so `compare` says "not comparable": report each band's
   numbers separately. To rank or blend bands, keep `decimate=false` and align the

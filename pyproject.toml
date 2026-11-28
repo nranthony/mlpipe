@@ -20,6 +20,13 @@ track = ["mlflow>=3", "plotly"]                    # cycle 7: eval reports + tra
 torch = ["torch"]                                  # cycle 8
 dev = ["pytest", "hypothesis", "ruff"]
 template = ["copier==9.18.2"]
+wavelet = [
+    "pywavelets>=1.9.0",
+]
+umap = [
+    "numba>=0.67",
+    "umap-learn>=0.5.12,<0.6",
+]
 
 [project.scripts]
 mlpipe = "mlpipe.cli:app"
@@ -64,3 +71,9 @@ exclude-newer = "2026-09-21T00:00:00Z"
 name = "pypi"
 url = "https://pypi.org/simple"
 default = true
+
+[dependency-groups]
+shrec = [
+    "graspologic-native>=1.2.1,<2",
+    "statsmodels>=0.14",
+]

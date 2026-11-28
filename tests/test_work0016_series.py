@@ -132,6 +132,21 @@ def test_work0016_pywavelets_filter_is_causal_and_sums_back():
     np.testing.assert_array_equal(atrous(y, 2, "db2")[1][:101], approx[:101])
 
 
+def test_work0016_pywavelets_filter_puts_its_weight_on_recent_samples():
+    pytest.importorskip("pywt")
+    from mlpipe.steps.series import lowpass
+
+    for name in ("db2", "db4", "sym5", "coif2"):
+        h = lowpass(name)
+        lag = np.arange(len(h))
+        assert abs(h.sum() - 1.0) < 1e-12
+        assert (h**2 * lag).sum() <= (h[::-1] ** 2 * lag).sum(), name
+    # a slow ramp through a causal low-pass comes out late; db4 by under two samples a level
+    ramp = np.arange(400.0)
+    _, approx, start = atrous(ramp, 1, "db4")
+    assert 0.0 < (ramp - approx)[start:].mean() < 2.0
+
+
 def test_work0016_wavelet_step_bands_share_rows_or_keep_their_resolution(tmp_path):
     df = _series(200)
     for decimate in (False, True):

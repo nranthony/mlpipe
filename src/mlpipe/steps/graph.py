@@ -166,7 +166,8 @@ def umap_learn_graph(X: np.ndarray, k: int, metric: str) -> sp.csr_matrix:
 
         X, metric = pairwise_distances(X, metric=metric), "precomputed"
     graph = fuzzy_simplicial_set(X, k + 1, np.random.RandomState(0), metric)[0]
-    return without_diagonal(sp.csr_matrix(graph))
+    # umap returns float32; float64 like the builtin methods, so the edge table has one schema
+    return without_diagonal(sp.csr_matrix(graph, dtype=np.float64))
 
 
 def without_diagonal(a: sp.csr_matrix) -> sp.csr_matrix:

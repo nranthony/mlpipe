@@ -64,7 +64,12 @@ def lowpass(wavelet: str) -> np.ndarray:
         raise ValueError(f"unknown wavelet {wavelet!r}: {exc}") from None
     if abs(h.sum()) < 1e-12:
         raise ValueError(f"wavelet {wavelet!r}: its low-pass filter sums to zero")
-    return h / h.sum()
+    h = h / h.sum()
+    # Either orientation is the same low-pass magnitude response; as a trailing filter
+    # the one with its weight on the most recent samples lags the signal least (db4 as
+    # published puts its weight 5-6 samples back, and that lag doubles per level).
+    lag = np.arange(len(h))
+    return h if (h**2 * lag).sum() <= (h[::-1] ** 2 * lag).sum() else h[::-1].copy()
 
 
 def valid_start(levels: int, filter_len: int) -> int:

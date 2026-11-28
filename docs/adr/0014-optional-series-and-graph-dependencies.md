@@ -1,6 +1,6 @@
 # ADR-0014: Optional dependencies for wavelet filters, the UMAP reference graph and shrec experiments
 
-- Status: Proposed
+- Status: Proposed (packages installed by the owner 2026-11-27; see Outcome)
 - Date: 2026-11-23
 - Deciders: nanthony (installs are a host-side step), Claude
 
@@ -62,6 +62,23 @@ PYTHONPATH=/workspace/shrec/src uv run --no-sync mlpipe run --pipeline experimen
 # shrec builds with setuptools, so this needs the sdist-build gate open for that one call)
 uv pip install --python "${UV_PROJECT_ENVIRONMENT:-.venv}" --no-deps -e /workspace/shrec
 ```
+
+## Outcome (2026-11-27)
+
+Installed through the egress window: pywavelets 1.10.0 (1.9.0 locked for Python
+3.11), umap-learn 0.5.12, numba 0.68.1, llvmlite 0.50.0, pynndescent 0.7.0,
+statsmodels 0.15.0 (with formulaic 1.2.2, patsy, wrapt, interface-meta),
+graspologic-native 1.3.1. The lock diff is additions only. The window's 7-day age
+gate overrode this repo's `exclude-newer`, so `uv.lock` now records
+`2026-11-21` while `pyproject.toml` still says `2026-09-21`; numba 0.68.1,
+llvmlite 0.50.0 and pynndescent 0.7.0 are newer than the September cutoff.
+**Needs the owner:** move `exclude-newer` in `pyproject.toml` to match, or re-lock
+under the September cutoff (numba 0.67.0, pynndescent 0.6.0).
+
+Verified with them installed: the full suite (umap-learn parity and the PyWavelets
+filter tests now run), `graph.method=umap-learn` (edge weights equal the builtin
+`fuzzy` method's to float32 precision), `wavelet.wavelet=db4`, and the shrec
+experiment with shrec on `PYTHONPATH` and no stand-in.
 
 ## Consequences
 

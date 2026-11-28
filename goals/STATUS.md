@@ -895,3 +895,14 @@ Log:
   - **Promoted:** nothing.
   - **Needs the owner:** ADR-0014 and the installs it lists; where host experiment
     modules live; merge and tag of work/0015 + 0016.
+- 2026-11-27 — **ADR-0014 packages installed by the owner; the three unverified paths
+  verified.** Suite: 423 passed, 2 skipped (the "package missing" error tests).
+  `graph.method=umap-learn` gives the builtin `fuzzy` method's edge weights to float32
+  precision; the shrec experiment runs with shrec on `PYTHONPATH` and no stand-in (ARI
+  1.0 for the recurrence arm, as before). `wavelet.wavelet=db4` found one defect: the
+  published filter orientation put its weight 5-6 samples back, so the smooth band
+  lagged (a3 OOF corr 0.355); the filter is now oriented toward recent samples (0.773,
+  against Haar's 0.839 on the same rows, comparable). Non-Haar wavelets need a larger
+  `window_*.warmup` (skill updated). **Needs the owner:** `uv.lock` records
+  `exclude-newer = 2026-11-21` (the egress window's gate) while `pyproject.toml` says
+  `2026-09-21`; reconcile one way or the other (ADR-0014, Outcome).
