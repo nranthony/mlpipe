@@ -910,3 +910,8 @@ Log:
   `exclude-newer` in `pyproject.toml` moved to the lock's `2026-11-21T05:07:52Z`
   (owner's choice; ADR-0014 accepted). Not tagged: the version is still 0.3.0, and the
   numerai host pins `v0.3.0`.
+- 2026-11-28 — **Prepared v0.4.0:** version bumped in `pyproject.toml` (work/0015 +
+  work/0016, ADR-0011 to 0014). `uv lock` and the tag are host steps. Known gaps a
+  Numerai host has named for the next release (numerai `work/0018` §6): per-entity
+  (panel) windows and filters, a composite `cvplan.id_column`, and `view`/`peek` on
+  GB-scale artifacts.
