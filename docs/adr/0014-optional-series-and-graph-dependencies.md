@@ -21,6 +21,9 @@ packages they need and how to install them. Evidence, with sources, is in
 2. **Two optional extras**, imported lazily, each behind an error that names the extra:
    - `wavelet = ["PyWavelets"]` — filter coefficients for wavelets other than Haar
      (`wavelet.wavelet=db4`, …). PyWavelets 1.10.0: cp313 wheel, numpy < 3, MIT/BSD.
+     No lower bound: 1.10.0 needs Python >= 3.12 and this project supports 3.11, so a
+     `>=1.10` pin has no solution (tried 2026-11-27); only `Wavelet(...).dec_lo` is
+     used, which every release has.
    - `umap = ["umap-learn"]` — `graph.method=umap-learn`, the library's own
      `fuzzy_simplicial_set`, as a parity reference and for approximate kNN on large
      tables. Pin `umap-learn>=0.5.12,<0.6` with `numba>=0.67` (0.67.0 is the first
@@ -43,7 +46,7 @@ From the mlpipe checkout. Each edits `pyproject.toml` and `uv.lock`; review the 
 diff before committing.
 
 ```bash
-uv add --optional wavelet "PyWavelets>=1.10"
+uv add --optional wavelet "PyWavelets"
 uv add --optional umap "umap-learn>=0.5.12,<0.6" "numba>=0.67"
 uv add --group shrec "statsmodels>=0.14" "graspologic-native>=1.2.1,<2"
 uv sync --frozen --all-extras --group shrec
