@@ -915,3 +915,23 @@ Log:
   Numerai host has named for the next release (numerai `work/0018` §6): per-entity
   (panel) windows and filters, a composite `cvplan.id_column`, and `view`/`peek` on
   GB-scale artifacts.
+- 2026-11-28 — **`v0.4.0` tagged by the owner (work/0015 + 0016). work/0017 built** on
+  branch `work/0017-panel-and-identity`: the three gaps the numerai host named.
+  - **What changed:** `entity_column` (and `step`) on `WaveletStep`, `WindowStep` and
+    `LatentStep`: per-entity windows and causal filters on a table keyed `(entity, t)`,
+    absent dates never bridged, blocks shared in time, narrow dtypes kept.
+    `cvplan.id_column` takes a list (composite row key) in both split steps; a single
+    column's hash is unchanged. `peek` scans a table (`--columns`), `view` reads a
+    parquet of more than 500,000 rows as an even thinning and says so; `series_view`
+    pools a panel per order value. `core/` untouched.
+  - **Measured:** synthetic 7,000 x 1,200 x 16 Int8 panel (5.9M rows): WindowStep 4.5 s
+    and +1.6 GB, WaveletStep 10 s and +2.0 GB. demo-series' wavelet, window, score and
+    latent outputs keep their hashes with `entity_column` unset.
+  - **Checked:** an independent review matched the panel path against its own slow
+    per-entity reference with no mismatches, and found input-validation holes, all
+    fixed with tests: an entity off the shared grid got targets at the wrong horizon;
+    an infinite order value was accepted; one dense entity set the step for all;
+    `LatentStep` mixed entities when `entity_column` was unset; Float32 bands lost
+    precision for non-Haar filters.
+  - **Not verified:** real Numerai data; GPU minGRU on a panel.
+  - **Needs the owner:** merge, and a tag (a `v0.4.1` or `v0.5.0`) for the numerai pin.

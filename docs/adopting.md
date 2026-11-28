@@ -132,7 +132,8 @@ Once one stage works, hosts can compose the generic steps instead of copying the
 - **Optional backend capabilities.** `contributions(X)` (rows x features + 1 bias) enables
   `ExplainStep`; `embed(X)` (rows x width) enables `EmbedStep`. Both take and return our
   types only (polars in, numpy out).
-- **Give the split an `id_column`.** `cvplan.id_column: <row key>` (either split step)
+- **Give the split an `id_column`.** `cvplan.id_column: <row key>` (either split step;
+  a list of columns when no single one is unique, e.g. `[ticker, date]`)
   makes the split record a `split_rows_hash` of the actual rows. Without it a group
   k-fold records `None` (`CVPlanStep` falls back to the era column). The scoring steps
   (`ScoreStep`, both evaluate steps) compute `rows_hash` over the split's hash and every

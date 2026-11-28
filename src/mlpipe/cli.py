@@ -885,12 +885,16 @@ def compare(
             typer.echo(f"\nwrote {out}")
 
 
+PEEK_MAX_COLUMNS = 40
+
+
 @app.command()
 def peek(
     pipeline: str = PIPELINE,
     key: str = typer.Option(..., "--key", help="an output key, as `describe` and `show` list them"),
     run_sel: str = typer.Option(None, "--run", help="a run_id prefix or tag (default: the latest run)"),
     rows: int = typer.Option(20, "--rows", help="rows to print (tables); 0 = all"),
+    columns: str = typer.Option(None, "--columns", help="only these columns, comma-separated (tables)"),
     as_json: bool = typer.Option(False, "--json", help="the rows as JSON records"),
     store_dir: Path = typer.Option(Path("store")),
     manifests_dir: Path = MANIFESTS,
@@ -898,7 +902,8 @@ def peek(
     """Print one stored output of a run as numbers: a table's shape, columns and
     first rows; a JSON artifact whole; an array's shape and summary. For reading
     what a view draws (cluster assignments, an association matrix, key moments)
-    without writing a script. Read-only."""
+    without writing a script. A table is scanned, not loaded: only the rows and
+    columns printed are read, so it is safe on a multi-gigabyte artifact. Read-only."""
     import json
 
     import numpy as np
@@ -911,15 +916,32 @@ def peek(
         raise typer.BadParameter(f"run {run.short} has no output {key!r}; it has: {sorted(found)}",
                                  param_hint="--key")
     rec, content_hash = found[key]
-    obj = LocalCasStore(store_dir).load(content_hash)
+    store = LocalCasStore(store_dir)
     kind = (rec.get("kinds") or {}).get(key, "-")
-    if isinstance(obj, pl.DataFrame):
-        head = obj if rows <= 0 else obj.head(rows)
+    path = store.path_of(content_hash)
+    if path.suffix == ".parquet":
+        scan = pl.scan_parquet(path)
+        names = scan.collect_schema().names()
+        height = scan.select(pl.len()).collect().item()
+        wanted = [c.strip() for c in columns.split(",") if c.strip()] if columns else names
+        unknown = [c for c in wanted if c not in names]
+        if unknown:
+            raise typer.BadParameter(f"{key} has no column(s) {unknown}; it has e.g. {names[:12]}",
+                                     param_hint="--columns")
+        shown = wanted if columns or as_json else wanted[:PEEK_MAX_COLUMNS]
+        head = (scan.select(shown) if rows <= 0 else scan.select(shown).head(rows)).collect()
+        obj = None
+    else:
+        obj = store.load(content_hash)
+    if obj is None:
         if as_json:
             typer.echo(json.dumps(head.to_dicts(), default=str))
             return
+        left_out = len(wanted) - len(shown)
         typer.echo(f"{key}  kind={kind}  hash={content_hash[:8]}  step={rec['step']}  "
-                   f"{obj.height} rows x {obj.width} columns")
+                   f"{height} rows x {len(names)} columns"
+                   + (f"  (first {len(shown)} columns shown, {left_out} more: use --columns)"
+                      if left_out else ""))
         with pl.Config(tbl_rows=head.height, tbl_cols=40, tbl_width_chars=200, fmt_str_lengths=40):
             typer.echo(str(head))
     elif isinstance(obj, np.ndarray):
@@ -958,7 +980,7 @@ def view(
 
     from mlpipe import compare as cmp
     from mlpipe.report import table, write_report
-    from mlpipe.views import PER_KEY, VIEWS
+    from mlpipe.views import PER_KEY, VIEWS, read_for_view
 
     if runs:
         picked = _pick_runs(pipeline, manifests_dir, [s.strip() for s in runs.split(",") if s.strip()])
@@ -998,8 +1020,17 @@ def view(
             labelled = {k: (k, h) for k, _, h in items}
         else:
             labelled = {f"{run.label} {k}": (k, h) for k, run, h in items}
+        thinned = []
         try:
-            frames = {label: store.load(h) for label, (_, h) in labelled.items()}
+            frames = {}
+            for label, (_, h) in labelled.items():
+                path = store.path_of(h)
+                if path.suffix == ".parquet":
+                    frames[label], how = read_for_view(path)
+                    if how:
+                        thinned.append(f"{label}: {how}")
+                else:
+                    frames[label] = store.load(h)
             figures = VIEWS[kind](frames, color=color)
         except Exception as exc:  # noqa: BLE001  one bad artifact must not hide the others
             problems.append({"output": name, "kind": kind, "why": f"{type(exc).__name__}: {exc}"})
@@ -1008,7 +1039,8 @@ def view(
             sources[f"{k} [{label}]"] = h
         for heading, fig in figures:
             sections.append({"heading": f"{name}: {heading}", "figure": fig,
-                             "note": f"kind {kind}; drawn: {', '.join(labelled)}"})
+                             "note": f"kind {kind}; drawn: {', '.join(labelled)}"
+                                     + (". Large artifact, " + "; ".join(thinned) if thinned else "")})
 
     lede = f"{len(picked)} run(s): " + ", ".join(r.label for r in picked)
     if len(picked) > 1:

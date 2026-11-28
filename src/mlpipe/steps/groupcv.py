@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import numpy as np
 import polars as pl
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from mlpipe import kinds
 from mlpipe.core.config import StrictConfig
 from mlpipe.core.interfaces import FoldPlan, Step, StepResult
 from mlpipe.core.signature import canonical_json, sha256_bytes
-from mlpipe.steps.identity import sequence_hash
+from mlpipe.steps.identity import id_columns, key_hash
 
 
 class GroupKFoldConfig(StrictConfig):
@@ -25,7 +25,15 @@ class GroupKFoldConfig(StrictConfig):
     seed: int = 0  # shuffles groups across folds
     # a per-row key (e.g. a passenger id): names WHICH rows the folds hold, for
     # `split_rows_hash` only. It moves no row between folds, so it is not in `plan_hash`.
-    id_column: str | None = None
+    # A list is a composite key (e.g. ["ticker", "date"]) when no one column is unique.
+    id_column: str | list[str] | None = None
+
+    @field_validator("id_column")
+    @classmethod
+    def _named(cls, v):
+        if isinstance(v, list) and (not v or len(set(v)) != len(v)):
+            raise ValueError("id_column as a list needs one or more distinct column names")
+        return v
 
 
 # config keys that describe row identity, not fold assignment: kept out of plan_hash
@@ -34,9 +42,10 @@ IDENTITY_KEYS = {"id_column"}
 
 
 def build_group_plan(
-    groups: pl.Series | None, n_rows: int, cfg: GroupKFoldConfig, ids: pl.Series | None = None,
+    groups: pl.Series | None, n_rows: int, cfg: GroupKFoldConfig,
+    ids: pl.Series | pl.DataFrame | None = None,
 ) -> FoldPlan:
-    """`ids` (the `id_column`'s values) takes precedence over `groups` for
+    """`ids` (the `id_column`'s values; a frame for a composite key) takes precedence over `groups` for
     `split_rows_hash` (the row-order key sequence, ADR-0013); with neither, row
     identity is unverifiable and it is None."""
     if groups is None:
@@ -67,7 +76,7 @@ def build_group_plan(
         plan_hash=plan_hash,
         group_column=cfg.group_column,
         meta={"kind": "group_kfold", "n_groups": len(unique), "seed": cfg.seed, "n_rows": n_rows,
-              "split_rows_hash": sequence_hash(key) if key is not None else None},
+              "split_rows_hash": key_hash(key) if key is not None else None},
     )
 
 
@@ -82,7 +91,7 @@ class GroupKFoldStep(Step):
         lf = ctx.get_lazy("feature_table")
         n_rows = lf.select(pl.len()).collect().item()
         groups = lf.select(cfg.group_column).collect()[cfg.group_column] if cfg.group_column else None
-        ids = lf.select(cfg.id_column).collect()[cfg.id_column] if cfg.id_column else None
+        ids = lf.select(id_columns(cfg.id_column)).collect() if cfg.id_column else None
         plan = build_group_plan(groups, n_rows, cfg, ids)
         art = ctx.put(plan, "fold_plan", ext="joblib", kind=kinds.SPLIT)
         ctx.log_meta("plan_hash", plan.plan_hash)

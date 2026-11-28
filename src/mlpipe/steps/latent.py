@@ -21,6 +21,11 @@ e.g. `mingru`. Every output uses an existing kind, so `mlpipe view` draws it:
 
 The rows are the window table's, in order; `max_rows` keeps the first rows
 (a contiguous stretch, so speed stays meaningful).
+
+A panel's window table (work/0017, `entity_column`): rows in (entity, order) order,
+`speed` is the distance to the same entity's window one step earlier (null
+otherwise), `latent_timeline` and `key_moments` carry the entity column after the
+order, and `saliency_timeline` is attributed per (entity, time). Without it, as above.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ class LatentConfig(StrictConfig):
     components: int = Field(3, ge=1)
     max_rows: int | None = Field(None, ge=2)
     top: int = Field(20, ge=1)
+    entity_column: str | None = None  # a panel's window table (WindowStep's entity_column)
 
 
 def robust_z(x: np.ndarray) -> np.ndarray:
@@ -87,6 +93,44 @@ def top_moments(order: np.ndarray, score: np.ndarray, source: str, top: int) -> 
             for r, i in enumerate(best)]
 
 
+def entity_codes(entity: pl.Series) -> tuple[np.ndarray, pl.Series]:
+    """(entity number of each row, each number's entity) of a column sorted by entity."""
+    starts = entity.ne_missing(entity.shift(1))
+    return np.cumsum(starts.to_numpy(), dtype=np.int64) - 1, entity.filter(starts)
+
+
+def attribute_per_entity(code: np.ndarray, ends: np.ndarray, step: np.ndarray,
+                         sal: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """`attribute_in_time` kept apart per entity: (entity numbers, times, mean saliency),
+    sorted by (entity, time); a window's saliency lands only on its own entity's times."""
+    lags = np.arange(sal.shape[1] - 1, -1, -1)
+    keys = np.round((ends[:, None] - lags[None, :] * step[:, None]).ravel(), 9)
+    groups = np.repeat(code, sal.shape[1])
+    by = np.lexsort((keys, groups))
+    k, g = keys[by], groups[by]
+    new = np.ones(len(by), dtype=bool)
+    new[1:] = (k[1:] != k[:-1]) | (g[1:] != g[:-1])
+    inverse = np.empty(len(by), dtype=np.int64)
+    inverse[by] = np.cumsum(new) - 1
+    typical = sal.mean(axis=0, keepdims=True)
+    relative = sal / np.where(typical > 0, typical, 1.0)
+    summed = np.bincount(inverse, weights=relative.ravel())
+    return g[new], k[new], summed / np.bincount(inverse)
+
+
+def moments_frame(order: str, entity: pl.Series, times: np.ndarray, score: np.ndarray,
+                  source: str, top: int) -> pl.DataFrame:
+    """`top_moments` with each moment's entity, as a frame: order, entity, source, score, rank."""
+    keep = np.flatnonzero(np.isfinite(score))
+    best = keep[np.argsort(-score[keep], kind="stable")[:top]]
+    return pl.DataFrame([
+        pl.Series(order, times[best].astype(np.float64)), entity.gather(best),
+        pl.Series("source", [source] * len(best), dtype=pl.Utf8),
+        pl.Series("score", score[best].astype(np.float64)),
+        pl.Series("rank", np.arange(1, len(best) + 1), dtype=pl.Int64),
+    ])
+
+
 class LatentStep(Step):
     name = "latent"
     inputs = ["model", "feature_validation"]
@@ -99,11 +143,19 @@ class LatentStep(Step):
         model_with(stored, "latent", self.name)  # says which capability is missing
         model = model_with(stored, "saliency", self.name)
         df = ctx.get("feature_validation")
-        order = cfg.order_column
+        order, entity = cfg.order_column, cfg.entity_column
         if order not in df.columns or "step" not in df.columns:
             raise ValueError(f"latent: needs a window table with {order!r} and `step` columns "
                              f"(WindowStep's layout), got {df.columns[:6]}...")
-        df = df.sort(order)
+        if entity is not None and entity not in df.columns:
+            raise ValueError(f"latent: no entity column {entity!r} in the window table "
+                             f"{df.columns[:6]}...; set window.entity_column too")
+        if entity is None and df[order].n_unique() != df.height:
+            raise ValueError(
+                f"latent: {order!r} repeats, so this is a panel's window table (several "
+                "entities per time): set `entity_column`, or speed and saliency would be "
+                "computed across entities")
+        df = df.sort(order) if entity is None else df.sort(entity, order)
         if cfg.max_rows is not None:
             df = df.head(cfg.max_rows)
         if df.height < 2:
@@ -127,6 +179,9 @@ class LatentStep(Step):
         step = df["step"].cast(pl.Float64).to_numpy()
         speed = np.full(df.height, np.nan)
         adjacent = np.isclose(np.diff(ends), step[1:])
+        if entity is not None:  # the previous window must be the same entity's
+            code, entities = entity_codes(df[entity])
+            adjacent &= code[1:] == code[:-1]
         speed[1:][adjacent] = np.linalg.norm(np.diff(h, axis=0), axis=1)[adjacent]
 
         latent = df.drop(feats).hstack(pl.from_numpy(
@@ -134,27 +189,42 @@ class LatentStep(Step):
         pcs = principal_components(h, cfg.components)
         timeline = pl.DataFrame([
             df[order],
+            *([df[entity]] if entity is not None else []),
             *(pl.Series(f"pc{i + 1}", pcs[:, i]) for i in range(cfg.components)),
             pl.Series("speed", speed).fill_nan(None),
             pl.Series("prediction", pred),
             df[target],
         ])
-        times, summed = attribute_in_time(ends, step, sal)
-        sal_timeline = pl.DataFrame({order: times, "saliency": summed})
+        if entity is None:
+            times, summed = attribute_in_time(ends, step, sal)
+            sal_timeline = pl.DataFrame({order: times, "saliency": summed})
+        else:
+            groups, times, summed = attribute_per_entity(code, ends, step, sal)
+            sal_timeline = pl.DataFrame([pl.Series(order, times), entities.gather(groups),
+                                         pl.Series("saliency", summed)])
         lags = sal.shape[1]
         sal_lags = pl.DataFrame({
             "feature": [f"t-{k}" for k in range(lags - 1, -1, -1)],
             "mean_abs": sal.mean(axis=0),
             "mean": signed.mean(axis=0),
         })
-        moments = pl.DataFrame(
-            top_moments(ends, robust_z(speed), "speed", cfg.top)
-            + top_moments(times, robust_z(summed), "saliency", cfg.top),
-            schema={"order": pl.Float64, "source": pl.Utf8, "score": pl.Float64, "rank": pl.Int64},
-        ).rename({"order": order})
+        if entity is None:
+            moments = pl.DataFrame(
+                top_moments(ends, robust_z(speed), "speed", cfg.top)
+                + top_moments(times, robust_z(summed), "saliency", cfg.top),
+                schema={"order": pl.Float64, "source": pl.Utf8, "score": pl.Float64, "rank": pl.Int64},
+            ).rename({"order": order})
+        else:
+            moments = pl.concat([
+                moments_frame(order, df[entity], ends, robust_z(speed), "speed", cfg.top),
+                moments_frame(order, entities.gather(groups), times, robust_z(summed), "saliency",
+                              cfg.top),
+            ])
 
         ctx.log_meta("latent", {"rows": df.height, "hidden": h.shape[1], "layer": cfg.layer,
-                                "lags": lags, "target": target})
+                                "lags": lags, "target": target,
+                                **({"entity_column": entity, "entities": entities.len()}
+                                   if entity is not None else {})})
         return StepResult(outputs={
             "latent": ctx.put(latent, "latent", kind=kinds.EMBEDDING),
             "latent_timeline": ctx.put(timeline, "latent_timeline", kind=kinds.SERIES),
