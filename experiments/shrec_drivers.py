@@ -21,8 +21,8 @@ Everything here is unsupervised and transductive: no target, no split, so `compa
 reports the arms' numbers but has no row identity to call them comparable. They are
 computed on the same series by construction (one `make`, one `drivers`).
 
-A dense T x T recurrence matrix per series is O(T^2): `max_points` thins long series
-evenly before shrec sees them.
+A dense T x T recurrence matrix per series is O(T^2): `max_points` thins series longer
+than that evenly before shrec sees them, which changes what recurs (see ShrecConfig).
 """
 
 from __future__ import annotations
@@ -109,7 +109,10 @@ class ShrecConfig(StrictConfig):
     k: int = Field(10, ge=2)             # neighbours in the fuzzy simplicial set
     time_exclude: int = Field(0, ge=0)   # mask recurrences within +-n steps of the diagonal
     normalize_laplacian: bool = False
-    max_points: int = Field(1500, ge=50)  # a T x T matrix per series: thin evenly above this
+    # A T x T matrix per series, so very long series are thinned evenly above this. Thinning
+    # is not neutral: on shrec's ECG benchmark, halving 3,000 points took the default
+    # driver's agreement with the truth from 0.58 to 0.03. Prefer fewer series or rows.
+    max_points: int = Field(6000, ge=50)
 
 
 def selected(df: pl.DataFrame, cfg: ShrecConfig) -> list[str]:
