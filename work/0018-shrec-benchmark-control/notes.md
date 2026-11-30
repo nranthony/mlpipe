@@ -134,11 +134,11 @@ scoring. shrec rows, mean ± SE over repeats:
 | d5e4737 | fluid_val | series50 | 0.03 | 0.94 | 0.95 | 0.92 | 0.37 / 0.49 |
 | d5e4737 | fluid_val | window | 0.03 | 0.98 | 0.98 | 0.98 | 0.26 / 0.78 |
 | today | fluid | full | 0.06 | 0.94 | 0.96 | 0.96 | 0.66 / 0.72 |
-| today | fluid | series50 | rerun pending (first run killed for memory) | | | | | |
+| today | fluid | series50 | 0.07 | 0.90 | 0.92 | 0.91 | 0.59 / 0.66 |
 | today | fluid | window | 0.04 | 0.95 | 0.96 | 0.96 | 0.29 / 0.77 |
 | today | fluid_val | full | 0.00 | 0.97 | 0.97 | 0.96 | 0.23 / 0.48 |
-| today | fluid_val | series50 | rerun pending (first run killed for memory) | | | | | |
-| today | fluid_val | window | rerun pending (first run killed for memory) | | | | | |
+| today | fluid_val | series50 | – | – | – | – | not completed: killed for memory (15 GB container), also when run alone |
+| today | fluid_val | window (2 of 10, then killed) | 0.01 | 0.97 | 0.98 | 0.99 | 0.18 / 0.64 |
 | 3bef51d (pseudotime, 2022) | fluid | series50 (5) | 0.07 | 0.83 | 0.90 | 0.81 | 0.57 / 0.60 |
 | d5e4737 | eco | series50 | 0.09 | 0.31 | 0.48 | 0.52 | 0.41 / 0.54 |
 | d5e4737 | eco | window | 0.14 | 0.34 | 0.60 | 0.50 | 0.57 / 0.69 |
@@ -151,8 +151,9 @@ scoring. shrec rows, mean ± SE over repeats:
 | today | eco_val | window | 0.29 | 0.51 | 0.60 | 0.68 | 0.62 / 0.75 |
 | 3bef51d | eco_val | series50 (5) | 0.08 | 0.34 | 0.44 | 0.43 | 0.51 / 0.62 |
 
-SEs are ≤ 0.01 on fluid and 0.02–0.11 on eco; full tables, nulls included, come from
-`protocol_summary.py results/protocol_*.jsonl`.
+SEs are ≤ 0.02 on fluid (≤ 0.05 for the 5-repeat 3bef51d rows) and 0.02–0.11 on eco; full tables, nulls included, come from
+`protocol_summary.py results/protocol_*.jsonl` (`protocol_current.jsonl` drops 7 `series50`
+fluid rows of a killed first attempt; `protocol_current_b.jsonl` reruns them with the same seeds).
 
 What sets the numbers (`fluid_check.py`; d5e4737 and 3bef51d give the same picture):
 
@@ -168,7 +169,7 @@ What sets the numbers (`fluid_check.py`; d5e4737 and 3bef51d give the same pictu
   PCA does not find the period (0.23–0.77 depending on the scorer), which matches the
   paper's remark that PCA misses this signal. But the score is not specific: any sinusoid at
   the right period reaches ≈ 0.96, and the null (shrec's own spectrum, random phase) gets
-  0.82–0.97. The sound reading is "shrec finds the period PCA misses", not "0.95 driver
+  0.78–0.97. The sound reading is "shrec finds the period PCA misses", not "0.95 driver
   reconstruction".
 - **Plankton: not reproduced.** Best shrec cells are 0.70–0.74 (eco_val, repo scorer,
   one argument order); typical cells are 0.4–0.6, the same as PCA and the median raw series,
