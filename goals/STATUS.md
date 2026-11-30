@@ -935,3 +935,24 @@ Log:
     precision for non-Haar filters.
   - **Not verified:** real Numerai data; GPU minGRU on a panel.
   - **Needs the owner:** merge, and a tag (a `v0.4.1` or `v0.5.0`) for the numerai pin.
+- 2026-11-28 — **work/0017 merged into `main`. First real-data test of the work/0016
+  steps:** `experiments/shrec_benchmarks.py` on shrec's own benchmark measurements
+  (branch `experiments/shrec-benchmarks`). 454 tests pass.
+  - **Reconstruct** (|Spearman| of each method's first component with the true driver,
+    full length, 48 series max, shrec defaults; shrec / PCA / mean): eco 0.11 / 0.37 /
+    0.37; ecg 0.58 / 0.68 / 0.31; monkey 0.04 / 0.18 / 0.12; fluid 0.11 / 0.23 / 0.05;
+    gene 0.25 / 0.34 / 0.11; eco-val 0.17 / 0.53 / 0.33; ecg-val 0.56 / 0.45 / 0.18;
+    gene-val 0.22 / 0.23 / 0.09. shrec's first component beats PCA's on one of eight.
+    Not a verdict on the method: defaults only, no per-dataset tuning, and shrec's
+    recorded summary (0.39 against 0.21) was not reproduced. The driver often sits in
+    shrec's second or third eigenvector (eco 0.47, ecg 0.68).
+  - **Group** (ecg + fluid + monkey, 8 series each, 2,530 points; adjusted Rand index):
+    recurrence-graph similarity 0.35, per-series drivers 0.08, raw correlation 0.57.
+    On the synthetic data of `experiments.shrec_drivers` the recurrence arm scored 1.0;
+    on these real systems the raw-correlation control is better.
+  - **Found:** thinning a long series is not neutral (ecg 3,000 to 1,500 points took
+    shrec from 0.58 to 0.03; `max_points` default raised to 6,000); `lorenz_data.npy`
+    is not a fair test (70 of 288 series correlate above 0.9 with the driver, 13 are
+    constant); `eco_*.npy` are pickled arrays (loaded only after the pinned hash
+    matches); monkey's validation file is byte-identical to its training file.
+  - **Cost:** shrec 1.5 to 12 minutes per system at full length; the group run ~25 min.
