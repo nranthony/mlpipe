@@ -1,0 +1,77 @@
+{"commit": "ce00d65", "date": "2022-06-11", "error": "no shrec/ package"}
+{"commit": "8414c49", "date": "2022-06-14", "error": "no shrec/ package"}
+{"commit": "5779f42", "date": "2022-07-18", "error": "no shrec/ package"}
+{"commit": "7ee0320", "date": "2022-08-04", "error": "no shrec/ package"}
+{"commit": "a23c197", "date": "2022-07-25", "error": "no shrec/ package"}
+{"commit": "722cd6c", "fluid": 0.048, "fluid_s": 120, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 74}} 2022-08-05
+{"commit": "0340a98", "fluid": 0.048, "fluid_s": 119, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 76}} 2022-08-05
+{"commit": "fdced5c", "fluid": 0.048, "fluid_s": 123, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 78}} 2022-08-06
+{"commit": "711a1c6", "fluid": 0.048, "fluid_s": 125, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 77}} 2022-08-05
+{"commit": "77386aa", "fluid": 0.048, "fluid_s": 144, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 132}} 2022-08-11
+{"commit": "2333048", "fluid": 0.048, "fluid_s": 146, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 131}} 2022-08-15
+{"commit": "61b6878", "fluid": 0.048, "fluid_s": 148, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 130}} 2022-08-15
+{"commit": "b5e5499", "fluid": 0.048, "fluid_s": 146, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 133}} 2022-08-17
+{"commit": "8b9ced7", "fluid": 0.048, "fluid_s": 180, "eco@374": 0.005, "eco@374_s": 3, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 136}} 2022-08-26
+{"commit": "be05593", "fluid": 0.048, "fluid_s": 179, "eco@374": 0.005, "eco@374_s": 3, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 143}} 2022-08-17
+{"commit": "218e5c3", "fluid": 0.048, "fluid_s": 176, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 138}} 2022-08-29
+{"commit": "a1485a6", "fluid": 0.048, "fluid_s": 179, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 141}} 2022-08-26
+{"commit": "aa2ee7c", "fluid": 0.048, "fluid_s": 184, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 133}} 2022-09-02
+{"commit": "646252b", "fluid": 0.048, "fluid_s": 180, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 131}} 2022-09-06
+{"commit": "a906742", "fluid": 0.048, "fluid_s": 183, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 133}} 2022-09-05
+{"commit": "2618f30", "fluid": 0.048, "fluid_s": 185, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 135}} 2022-09-02
+{"commit": "ccdd423", "fluid": 0.048, "fluid_s": 167, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 104}} 2022-09-08
+{"commit": "7d18f45", "fluid": 0.048, "fluid_s": 170, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 102}} 2022-09-06
+{"commit": "5f852b2", "fluid": 0.048, "fluid_s": 171, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 101}} 2022-09-08
+{"commit": "4d41536", "fluid": 0.048, "fluid_s": 170, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 105}} 2022-09-08
+{"commit": "ccb2ca0", "fluid": 0.048, "fluid_s": 150, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 156}} 2022-09-11
+{"commit": "9d23b37", "fluid": 0.048, "fluid_s": 151, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 153}} 2022-09-18
+{"commit": "534e4e8", "fluid": 0.048, "fluid_s": 155, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 153}} 2022-09-10
+{"commit": "d8740d0", "fluid": 0.048, "fluid_s": 157, "eco@374": 0.005, "eco@374_s": 4, "eco@179": 0.101, "eco@179_s": 2, "eco@3000": 0.057, "eco@3000_s": 149}} 2022-09-18
+{"commit": "7589c5e", "fluid": 0.048, "fluid_s": 147, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 81}} 2022-09-24
+{"commit": "0feb37b", "fluid": 0.048, "fluid_s": 149, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 0, "eco@3000": 0.057, "eco@3000_s": 81}} 2022-09-24
+{"commit": "3d8d290", "fluid": 0.048, "fluid_s": 148, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 76}} 2022-09-24
+{"commit": "514148e", "fluid": 0.048, "fluid_s": 150, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 0, "eco@3000": 0.057, "eco@3000_s": 84}} 2022-09-21
+{"commit": "cdb059e", "fluid": 0.048, "fluid_s": 112, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 82}} 2022-10-01
+{"commit": "3b04d7b", "fluid": 0.048, "fluid_s": 118, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 78}} 2022-09-24
+{"commit": "c9ab3d9", "fluid": 0.048, "fluid_s": 117, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 83}} 2022-09-24
+{"commit": "a5bb966", "fluid": 0.048, "fluid_s": 122, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 79}} 2022-09-24
+{"commit": "7caafff", "fluid": 0.234, "fluid_s": 46, "eco@374": "ValueError: Input X contains NaN.\nPCA does not accept missing values encoded as NaN natively. For supervised learning, you might want to consider sklearn.ensemb", "eco@374_s": 2, "eco@179": "ValueError: Input X contains NaN.\nPCA does not accept missing values encoded as NaN natively. For supervised learning, you might want to consider sklearn.ensemb", "eco@179_s": 1, "eco@3000": 0.035, "eco@3000_s": 20}} 2022-10-07
+{"commit": "b62aed0", "fluid": 0.234, "fluid_s": 44, "eco@374": "ValueError: Input X contains NaN.\nPCA does not accept missing values encoded as NaN natively. For supervised learning, you might want to consider sklearn.ensemb", "eco@374_s": 2, "eco@179": "ValueError: Input X contains NaN.\nPCA does not accept missing values encoded as NaN natively. For supervised learning, you might want to consider sklearn.ensemb", "eco@179_s": 1, "eco@3000": 0.035, "eco@3000_s": 19}} 2022-10-07
+{"commit": "88396c4", "fluid": 0.048, "fluid_s": 108, "eco@374": 0.005, "eco@374_s": 2, "eco@179": 0.101, "eco@179_s": 1, "eco@3000": 0.057, "eco@3000_s": 69}} 2022-10-06
+{"commit": "7906d52", "fluid": 0.048, "fluid_s": 113, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 0, "eco@3000": 0.057, "eco@3000_s": 69}} 2022-10-06
+{"commit": "eb74e66", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2022-12-05
+{"commit": "fc4f41b", "fluid": 0.048, "fluid_s": 98, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 0, "eco@3000": 0.057, "eco@3000_s": 62}} 2022-10-30
+{"commit": "236ed33", "fluid": 0.053, "fluid_s": 17, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2022-12-05
+{"commit": "12c8d16", "fluid": 0.048, "fluid_s": 102, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 0, "eco@3000": 0.057, "eco@3000_s": 61}} 2022-10-26
+{"commit": "9103021", "fluid": 0.053, "fluid_s": 19, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2022-12-06
+{"commit": "ddbb4f5", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2022-12-06
+{"commit": "c21274e", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2022-12-06
+{"commit": "16c80f7", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 8}} 2022-12-22
+{"commit": "27cffd1", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 8}} 2022-12-06
+{"commit": "0ac87e2", "fluid": 0.053, "fluid_s": 19, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 8}} 2022-12-26
+{"commit": "a420457", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-01-02
+{"commit": "eeca961", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-01-02
+{"commit": "3819315", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 9}} 2023-03-15
+{"commit": "3bef51d", "fluid": 0.048, "fluid_s": 81, "eco@374": 0.005, "eco@374_s": 1, "eco@179": 0.101, "eco@179_s": 0, "eco@3000": 0.057, "eco@3000_s": 62}} 2022-12-01
+{"commit": "09d8741", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-03-19
+{"commit": "361cf03", "fluid": 0.053, "fluid_s": 19, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-03-18
+{"commit": "fcefb4d", "fluid": 0.053, "fluid_s": 17, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-03-28
+{"commit": "705fb3b", "fluid": 0.053, "fluid_s": 17, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-04-27
+{"commit": "6b87451", "fluid": 0.053, "fluid_s": 16, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-04-27
+{"commit": "9b303b1", "fluid": 0.053, "fluid_s": 17, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 8}} 2023-04-27
+{"commit": "7de9ab9", "fluid": 0.053, "fluid_s": 17, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-05-02
+{"commit": "ac9d062", "fluid": 0.053, "fluid_s": 17, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 8}} 2023-05-08
+{"commit": "fe8613a", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 7}} 2023-05-29
+{"commit": "c2c5b73", "fluid": 0.053, "fluid_s": 18, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 8}} 2023-06-12
+{"commit": "47ef378", "fluid": 0.053, "fluid_s": 16, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 8}} 2023-06-12
+{"commit": "1159759", "fluid": 0.053, "fluid_s": 17, "eco@374": 0.093, "eco@374_s": 0, "eco@179": 0.179, "eco@179_s": 0, "eco@3000": 0.064, "eco@3000_s": 6}} 2024-01-25
+{"commit": "43167d8", "fluid": 0.054, "fluid_s": 16, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 6}} 2024-02-05
+{"commit": "6750246", "fluid": 0.054, "fluid_s": 16, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 5}} 2024-02-05
+{"commit": "b8cdd1b", "fluid": 0.054, "fluid_s": 16, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 5}} 2024-02-05
+{"commit": "2b1ab32", "fluid": 0.054, "fluid_s": 16, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 5}} 2024-02-05
+{"commit": "5bdd707", "fluid": 0.054, "fluid_s": 17, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 5}} 2024-02-05
+{"commit": "e62ee9e", "fluid": 0.054, "fluid_s": 17, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 5}} 2024-09-04
+{"commit": "ad4187a", "fluid": 0.054, "fluid_s": 17, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 6}} 2024-04-18
+{"commit": "55d4866", "fluid": 0.054, "fluid_s": 18, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 6}} 2024-10-10
+{"commit": "d5e4737", "fluid": 0.054, "fluid_s": 16, "eco@374": 0.078, "eco@374_s": 0, "eco@179": 0.187, "eco@179_s": 0, "eco@3000": 0.077, "eco@3000_s": 5}} 2024-10-17
+done
